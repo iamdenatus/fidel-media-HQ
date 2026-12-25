@@ -12,5 +12,5 @@ functions/  Cloudflare Pages Functions entry points
 server/     research, AI, voice, publishing (all secrets stay here)
 shared/     agents, claim audit, quality checks, subtitles, schedule
 supabase/   schema, row level security, approval rules
-tests/      unit, browser and security tests
+tests/      unit, browser and security tests Updated
 ```
