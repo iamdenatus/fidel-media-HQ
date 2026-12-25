@@ -1,0 +1,93 @@
+import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api, q, supabase, useLoad } from '../lib';
+import { AGENTS, AGENT_IDS, FORMATS, type AgentId, type FormatId } from '../../shared/agents';
+import { AgentTag, Badge, Button, Card, Empty, Field, Page, Problem, useAction } from '../ui';
+
+export default function Research() {
+  const [params] = useSearchParams();
+  const [agent, setAgent] = useState<AgentId>(params.get('agent') === 'spatial' ? 'spatial' : 'tech');
+  const [topic, setTopic] = useState(params.get('topic') ?? '');
+  const [url, setUrl] = useState('');
+  const [open, setOpen] = useState('');
+  const [failures, setFailures] = useState<string[]>([]);
+  const { busy, run, feedback } = useAction();
+  const { data, error, reload } = useLoad(() => q<any[]>(supabase.from('research').select('*').eq('agent', agent).order('created_at', { ascending: false }).limit(50)), [agent]);
+  const current = data?.find(r => r.id === open) ?? data?.[0];
+  return (
+    <Page title="Research Centre" intro="Each agent searches its own sources and keeps its own records.">
+      <Card>
+        <form className="grid md:grid-cols-[200px_1fr_1fr_auto] gap-3 items-end" onSubmit={e => {
+          e.preventDefault();
+          run('r', async () => {
+            const r = await api('research', { agent, topic, url: url || undefined });
+            setFailures(r.failures); await reload(); setOpen(r.id);
+            return `Saved with ${r.sources} sources.`;
+          });
+        }}>
+          <Field label="Agent"><select value={agent} onChange={e => { setAgent(e.target.value as AgentId); setOpen(''); }}>{AGENT_IDS.map(a => <option key={a} value={a}>{AGENTS[a].name}</option>)}</select></Field>
+          <Field label="Topic"><input required minLength={2} maxLength={300} value={topic} onChange={e => setTopic(e.target.value)} placeholder={agent === 'tech' ? 'e.g. Obsidian' : 'e.g. Sentinel-2 NDVI'} /></Field>
+          <Field label="Official website (optional)"><input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" /></Field>
+          <Button type="submit" disabled={!!busy}>{busy === 'r' ? 'Researching…' : 'Research'}</Button>
+        </form>
+      </Card>
+      {feedback}
+      <Problem error={error} />
+      {failures.length > 0 && <Problem error={'Some providers failed: ' + failures.join(' | ')} />}
+      {data && !data.length && <Empty>No research for this agent yet.</Empty>}
+      {current && (
+        <div className="grid lg:grid-cols-[240px_1fr] gap-4">
+          <Card title="Records"><ul className="space-y-1 max-h-96 overflow-auto">{data!.map(r => (
+            <li key={r.id}><button onClick={() => setOpen(r.id)} className={`text-left text-sm w-full rounded px-2 py-1 cursor-pointer ${r.id === current.id ? 'bg-ink text-paper' : 'hover:bg-paper'}`}>{r.topic}</button></li>))}</ul></Card>
+          <Record key={current.id} record={current} onDeleted={async () => { setOpen(''); await reload(); }} />
+        </div>
+      )}
+    </Page>
+  );
+}
+
+function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
+  const agent = record.agent as AgentId;
+  const nav = useNavigate();
+  const [format, setFormat] = useState<FormatId>('short');
+  const [series, setSeries] = useState(AGENTS[agent].series[0]);
+  const [language, setLanguage] = useState('sw');
+  const { busy, run, feedback } = useAction();
+  const { data: sources } = useLoad(() => q<any[]>(supabase.from('sources').select('*').eq('research_id', record.id).order('accessed_at')), [record.id]);
+  const sorted = [...(sources ?? [])].sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
+  const tone = (s: string) => (s === 'verified' ? 'good' : s === 'opinion' ? 'warn' : 'bad');
+  return (
+    <div className="space-y-4 min-w-0">
+      <Card>
+        <AgentTag agent={agent} />
+        <h2 className="text-xl">{record.topic}</h2>
+        <p className="text-xs text-muted mb-2">{record.ai_provider ? `Analysed by ${record.ai_provider}` : 'Sources collected without AI analysis'}</p>
+        <p className="text-sm whitespace-pre-wrap">{record.summary}</p>
+        {record.claims.length > 0 && <><h3 className="mt-4 mb-1">Claims</h3><ul className="space-y-2">{record.claims.map((c: any, i: number) => (
+          <li key={i} className="text-sm"><Badge tone={tone(c.status)}>{c.status}</Badge> {c.text} <span className="text-muted">{c.refs.join(', ')}{c.note ? `. ${c.note}` : ''}</span></li>))}</ul></>}
+        {record.gaps.length > 0 && <><h3 className="mt-4 mb-1">Research gaps</h3><ul className="list-disc pl-5 text-sm">{record.gaps.map((g: string) => <li key={g}>{g}</li>)}</ul></>}
+      </Card>
+      <Card title="Create content from this research">
+        <div className="grid sm:grid-cols-4 gap-3 items-end">
+          <Field label="Format"><select value={format} onChange={e => setFormat(e.target.value as FormatId)}>{Object.entries(FORMATS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</select></Field>
+          <Field label="Series"><select value={series} onChange={e => setSeries(e.target.value)}>{AGENTS[agent].series.map(s => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Language"><select value={language} onChange={e => setLanguage(e.target.value)}><option value="sw">Kiswahili</option><option value="en">English</option></select></Field>
+          <Button disabled={!!busy} onClick={() => run('g', async () => { const r = await api('generate', { agent, research_id: record.id, format, series, language }); nav(`/studio/${r.id}`); })}>{busy === 'g' ? 'Writing…' : 'Write draft'}</Button>
+        </div>
+        <div className="mt-3 flex gap-2 flex-wrap">
+          <Button variant="quiet" disabled={!!busy} onClick={() => run('k', async () => {
+            await q(supabase.from('knowledge').insert({ agent, title: record.topic, body: record.summary + '\n\n' + record.claims.filter((c: any) => c.status === 'verified').map((c: any) => '- ' + c.text).join('\n'), source_url: sorted[0]?.url ?? null }));
+            return 'Added to this agent\'s knowledge base';
+          })}>Add to knowledge base</Button>
+          <Button variant="danger" disabled={!!busy} onClick={() => { if (confirm('Delete this research and its sources?')) run('x', async () => { await q(supabase.from('research').delete().eq('id', record.id)); onDeleted(); }); }}>Delete</Button>
+        </div>
+        {feedback}
+      </Card>
+      <Card title={`Sources (${sorted.length})`}>
+        <ul className="divide-y divide-line">{sorted.map(s => (
+          <li key={s.id} className="py-2 text-sm"><strong>{s.ref}</strong> <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a> <Badge>{s.kind}</Badge>
+            <p className="text-xs text-muted">{s.publisher}. {s.excerpt?.slice(0, 220)}</p></li>))}</ul>
+      </Card>
+    </div>
+  );
+}

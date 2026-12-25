@@ -1,0 +1,78 @@
+// TEST ONLY. Stands in for Supabase Auth/Storage and Cloudflare so the real app, real SQL policies
+// (via PostgREST) and real API code can be exercised locally. External providers return fixtures.
+import http from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { SignJWT, jwtVerify } from 'jose';
+import { handle } from '../../server/router';
+
+const SECRET = new TextEncoder().encode('test-only-secret-test-only-secret-32+');
+const PORT = 8788, REST = 'http://127.0.0.1:3000';
+const users: Record<string, string> = { 'owner@test.local': '11111111-1111-1111-1111-111111111111', 'intruder@test.local': '22222222-2222-2222-2222-222222222222' };
+const files = new Map<string, { body: Buffer; type: string }>();
+const realFetch = globalThis.fetch;
+
+const reply = (b: unknown) => new Response(typeof b === 'string' ? b : JSON.stringify(b), { headers: { 'content-type': typeof b === 'string' ? 'text/xml' : 'application/json' } });
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = String(input?.url ?? input);
+  if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
+  const h = new URL(url).hostname;
+  if (h.endsWith('wikipedia.org')) return reply({ query: { pages: { 1: { index: 1, title: 'QGIS', fullurl: `https://${h}/wiki/QGIS`, extract: 'QGIS is a free and open-source geographic information system used to view, edit and analyse geospatial data.' } } } });
+  if (h === 'api.crossref.org') return reply({ message: { items: [{ title: ['Fixture paper on QGIS'], URL: 'https://doi.org/10.0000/fixture', issued: { 'date-parts': [[2024]] } }] } });
+  if (h === 'api.github.com') return reply({ items: [{ full_name: 'qgis/QGIS', html_url: 'https://github.com/qgis/QGIS', description: 'Fixture', stargazers_count: 1, pushed_at: '2026-12-01' }] });
+  if (h === 'hn.algolia.com') return reply({ hits: [{ title: 'Fixture story', url: 'https://example.org/story', points: 10, num_comments: 2, created_at: '2026-12-01' }] });
+  if (h === 'itunes.apple.com') return reply({ results: [] });
+  if (h === 'science.nasa.gov') return reply('<rss><item><title>Fixture QGIS map</title><link>https://science.nasa.gov/x</link><description>d</description></item></rss>');
+  throw new Error('No fixture for ' + h);
+}) as typeof fetch;
+
+const sql = (q: string) => execFileSync('psql', ['-h', '/tmp', '-p', '5439', '-U', 'postgres', '-d', 'fmhq', '-tAc', q]).toString();
+const token = (email: string) => new SignJWT({ role: 'authenticated', email }).setProtectedHeader({ alg: 'HS256' }).setSubject(users[email]).setExpirationTime('2h').sign(SECRET);
+const userOf = async (auth?: string) => {
+  try { const { payload } = await jwtVerify(auth!.slice(7), SECRET); return { id: payload.sub, email: payload.email, aud: 'authenticated', role: 'authenticated' }; } catch { return null; }
+};
+
+http.createServer(async (req, res) => {
+  const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+  const body = Buffer.concat(chunks);
+  const url = new URL(req.url!, 'http://127.0.0.1:' + PORT);
+  const p = url.pathname;
+  const send = (status: number, data: any, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(Buffer.isBuffer(data) || typeof data === 'string' ? data : JSON.stringify(data)); };
+  try {
+    if (p === '/config.js') return send(200, `window.FMHQ_CONFIG={url:"http://127.0.0.1:${PORT}",anonKey:"anon-test"}`, 'application/javascript');
+    if (p === '/auth/v1/token') {
+      const b = JSON.parse(body.toString());
+      const email = b.email ?? b.refresh_token;
+      if (!users[email] || (url.searchParams.get('grant_type') === 'password' && b.password !== 'test-password')) return send(400, { error: 'invalid_grant', error_description: 'Invalid login credentials' });
+      sql(`insert into auth.users(id,email) values ('${users[email]}','${email}') on conflict do nothing`);
+      const access_token = await token(email);
+      return send(200, { access_token, refresh_token: email, token_type: 'bearer', expires_in: 7200, expires_at: Math.floor(Date.now() / 1000) + 7200, user: await userOf('Bearer ' + access_token) });
+    }
+    if (p === '/auth/v1/user') { const u = await userOf(req.headers.authorization); return u ? send(200, u) : send(401, { message: 'bad token' }); }
+    if (p === '/auth/v1/logout') return send(204, '');
+    if (p.startsWith('/storage/v1/object/')) {
+      if (!(await userOf(req.headers.authorization))) return send(401, {});
+      const key = p.replace('/storage/v1/object/', '').replace(/^authenticated\//, '');
+      if (req.method === 'POST') {
+        const form = await new Response(new Uint8Array(body), { headers: { 'content-type': req.headers['content-type']! } }).formData().catch(() => null);
+        const f = form ? ([...form.values()].find(v => typeof v !== 'string') as File) : null;
+        files.set(key, { body: f ? Buffer.from(await f.arrayBuffer()) : body, type: f?.type ?? String(req.headers['content-type']) });
+        return send(200, { Key: key });
+      }
+      const f = files.get(key); return f ? send(200, f.body, f.type) : send(404, {});
+    }
+    if (p.startsWith('/rest/v1/')) {
+      const headers: Record<string, string> = {};
+      for (const k of ['authorization', 'content-type', 'prefer', 'accept', 'range', 'range-unit', 'content-profile', 'accept-profile']) if (req.headers[k]) headers[k] = String(req.headers[k]);
+      if (headers.authorization === 'Bearer anon-test') delete headers.authorization;
+      const r = await realFetch(REST + p.slice(8) + url.search, { method: req.method, headers, body: body.length ? body : undefined });
+      return send(r.status, Buffer.from(await r.arrayBuffer()), r.headers.get('content-type') ?? 'application/json');
+    }
+    if (p.startsWith('/api/')) {
+      const r = await handle(new Request(url, { method: req.method, headers: req.headers as any, body: body.length ? body : undefined }), { SUPABASE_URL: 'http://127.0.0.1:' + PORT, SUPABASE_ANON_KEY: 'anon-test' });
+      res.writeHead(r.status, Object.fromEntries(r.headers)); return res.end(Buffer.from(await r.arrayBuffer()));
+    }
+    const file = 'dist' + (p !== '/' && existsSync('dist' + p) ? p : '/index.html');
+    send(200, readFileSync(file), { js: 'application/javascript', css: 'text/css', html: 'text/html' }[file.split('.').pop()!] ?? 'application/octet-stream');
+  } catch (e: any) { console.error(p, e.message); send(500, { error: e.message }); }
+}).listen(PORT, () => console.log('test stack on ' + PORT));

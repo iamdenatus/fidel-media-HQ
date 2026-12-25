@@ -1,0 +1,44 @@
+# Deployment (about 30 to 45 minutes, free tiers)
+
+You need free accounts at GitHub, Supabase and Cloudflare.
+
+## 1. GitHub
+Create a **private** repository named `fidel-media-hq`. Unzip the project and upload its contents
+(GitHub Desktop is easiest), or:
+
+    git init && git add -A && git commit -m "FIDEL MEDIA HQ"
+    git branch -M main && git remote add origin https://github.com/YOUR-NAME/fidel-media-hq.git
+    git push -u origin main
+
+Check that the hidden files (`.gitignore`, `.github`) were included.
+
+## 2. Supabase (database and sign-in)
+1. New project (free plan). Keep the database password somewhere safe.
+2. SQL Editor: run all of `supabase/migrations/0001_init.sql`, then all of `0002_storage.sql`.
+3. Authentication settings: turn **off** "Allow new users to sign up".
+4. Authentication > Users > Add user: your email and a strong password, with auto-confirm.
+5. Copy the **Project URL** and the **anon / publishable key**. Never use the service_role/secret key here.
+
+## 3. Cloudflare Pages (hosting)
+1. Workers & Pages > Create > Pages > Connect to Git > choose the repository.
+2. Build command `npm run build`, output directory `dist`.
+3. Settings > Variables and Secrets (Production): add `SUPABASE_URL` and `SUPABASE_ANON_KEY` as secrets.
+4. Deployments > Retry deployment. Your address is `https://<project>.pages.dev`.
+
+`wrangler.toml` already binds Workers AI. Open the site and sign in **straight away**: the first account
+to sign in becomes the owner.
+
+## 4. Optional keys (add as secrets, redeploy, then press Test in API & Integrations)
+| Secret | Where | Notes |
+|---|---|---|
+| `GEMINI_API_KEY` | aistudio.google.com | Better Kiswahili writing and a fallback male voice. Free tier is rate limited and data may be used by Google. |
+| `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Azure portal, Speech resource, tier F0 | Tanzanian voice `sw-TZ-DaudiNeural`. Azure sign-up usually asks for a card. |
+| `YOUTUBE_API_KEY` | Google Cloud, YouTube Data API v3 | Public statistics only. |
+| `LINKEDIN_ACCESS_TOKEN` | LinkedIn developer app with "Share on LinkedIn" and "Sign In with LinkedIn using OpenID Connect"; scopes `openid profile w_member_social` | Expires after about 60 days. |
+| `TAVILY_API_KEY` | tavily.com | Wider web search. |
+
+## 5. Production check
+1. Sign in. Open API & Integrations and press **Test** on each configured service.
+2. Research one topic per agent and open the sources.
+3. Write a draft, listen to the voiceover, render, approve, export.
+4. In a private window, confirm the site shows only the sign-in page.
