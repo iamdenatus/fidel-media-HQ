@@ -7,14 +7,27 @@ import { gather, trends, inspectPage } from './research';
 import { speak } from './voice';
 import { linkedinPost, linkedinWhoami, youtubeId, youtubeStats } from './social';
 
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
 /** PostgREST calls made with the caller's own token, so row level security always applies. */
 function db(env: Env, token: string) {
-  const headers = { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=representation' };
+  const headers = {
+    apikey: env.SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation',
+  };
   const url = (path: string) => `${env.SUPABASE_URL}/rest/v1/${path}`;
   return {
     get: (path: string) => fetchJson(url(path), { headers }, 'Database'),
-    insert: (table: string, body: unknown) => fetchJson(url(table), { method: 'POST', headers, body: JSON.stringify(body) }, 'Database'),
-    patch: (path: string, body: unknown) => fetchJson(url(path), { method: 'PATCH', headers, body: JSON.stringify(body) }, 'Database'),
+    insert: (table: string, body: unknown) =>
+      fetchJson(url(table), { method: 'POST', headers, body: JSON.stringify(body) }, 'Database'),
+    patch: (path: string, body: unknown) =>
+      fetchJson(url(path), { method: 'PATCH', headers, body: JSON.stringify(body) }, 'Database'),
     rpc: (fn: string) => fetchJson(url('rpc/' + fn), { method: 'POST', headers, body: '{}' }, 'Database'),
   };
 }
@@ -22,100 +35,266 @@ function db(env: Env, token: string) {
 async function authorise(req: Request, env: Env) {
   const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
   if (!token) throw new HttpError(401, 'Sign in first');
-  const res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` } });
+  const res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+  });
   if (!res.ok) throw new HttpError(401, 'Your session has expired. Sign in again.');
   const d = db(env, token);
-  if ((await d.rpc('is_member')) !== true) throw new HttpError(403, 'This account is not a member of this workspace');
+  if ((await d.rpc('is_member')) !== true) {
+    throw new HttpError(403, 'This account is not a member of this workspace');
+  }
   return d;
 }
 
 const str = (v: unknown, name: string, max = 300) => {
-  if (typeof v !== 'string' || !v.trim() || v.length > max) throw new HttpError(400, `${name} is required (max ${max} characters)`);
+  if (typeof v !== 'string' || !v.trim() || v.length > max) {
+    throw new HttpError(400, `${name} is required (max ${max} characters)`);
+  }
   return v.trim();
 };
-const agentOf = (v: unknown): AgentId => { if (v !== 'tech' && v !== 'spatial') throw new HttpError(400, 'Unknown agent'); return v; };
-const uuid = (v: unknown) => { if (typeof v !== 'string' || !/^[0-9a-f-]{36}$/i.test(v)) throw new HttpError(400, 'Invalid id'); return v; };
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const agentOf = (v: unknown): AgentId => {
+  if (v !== 'tech' && v !== 'spatial') throw new HttpError(400, 'Unknown agent');
+  return v;
+};
+const uuid = (v: unknown) => {
+  if (typeof v !== 'string' || !/^[0-9a-f-]{36}$/i.test(v)) throw new HttpError(400, 'Invalid id');
+  return v;
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      ...CORS_HEADERS,
+    },
+  });
 
 export function integrationStatus(env: Env) {
   return [
-    { id: 'gemini', group: 'AI provider', name: 'Google Gemini', configured: !!env.GEMINI_API_KEY, vars: 'GEMINI_API_KEY', note: `Model ${geminiModel(env)}. Free tier with rate limits; Google may use free-tier data to improve its products.` },
-    { id: 'workersai', group: 'AI provider', name: 'Cloudflare Workers AI', configured: !!env.AI, vars: 'AI binding (wrangler.toml)', note: `Model ${workersModel(env)}. No key; 10,000 free neurons a day. Used when Gemini is absent or fails.` },
-    { id: 'tavily', group: 'Search', name: 'Tavily web search', configured: !!env.TAVILY_API_KEY, vars: 'TAVILY_API_KEY', note: 'Optional. Wikipedia, Hacker News, GitHub, App Store, Crossref and NASA need no key.' },
-    { id: 'azure', group: 'Voice', name: 'Azure Speech (Daudi, sw-TZ)', configured: !!(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION), vars: 'AZURE_SPEECH_KEY, AZURE_SPEECH_REGION', note: 'Preferred Tanzanian male voice. Free F0 tier: 0.5M characters a month.' },
-    { id: 'geminivoice', group: 'Voice', name: 'Gemini voice', configured: !!env.GEMINI_API_KEY, vars: 'GEMINI_API_KEY', note: 'Fallback male voice. Listen and approve before relying on its accent.' },
-    { id: 'youtube', group: 'Social & media', name: 'YouTube statistics', configured: !!env.YOUTUBE_API_KEY, vars: 'YOUTUBE_API_KEY', note: 'Reads public views, likes and comments. Uploading stays manual.' },
-    { id: 'linkedin', group: 'Social & media', name: 'LinkedIn posting', configured: !!env.LINKEDIN_ACCESS_TOKEN, vars: 'LINKEDIN_ACCESS_TOKEN', note: 'Text posts to your profile. Token expires about every 60 days.' },
+    {
+      id: 'gemini',
+      group: 'AI provider',
+      name: 'Google Gemini',
+      configured: !!env.GEMINI_API_KEY,
+      vars: 'GEMINI_API_KEY',
+      note: `Model ${geminiModel(env)}. Free tier with rate limits; Google may use free-tier data to improve its products.`,
+    },
+    {
+      id: 'workersai',
+      group: 'AI provider',
+      name: 'Cloudflare Workers AI',
+      configured: !!env.AI,
+      vars: 'AI binding (wrangler.toml)',
+      note: `Model ${workersModel(env)}. No key; 10,000 free neurons a day. Used when Gemini is absent or fails.`,
+    },
+    {
+      id: 'tavily',
+      group: 'Search',
+      name: 'Tavily web search',
+      configured: !!env.TAVILY_API_KEY,
+      vars: 'TAVILY_API_KEY',
+      note: 'Optional. Wikipedia, Hacker News, GitHub, App Store, Crossref and NASA need no key.',
+    },
+    {
+      id: 'azure',
+      group: 'Voice',
+      name: 'Azure Speech (Daudi, sw-TZ)',
+      configured: !!(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION),
+      vars: 'AZURE_SPEECH_KEY, AZURE_SPEECH_REGION',
+      note: 'Preferred Tanzanian male voice. Free F0 tier: 0.5M characters a month.',
+    },
+    {
+      id: 'geminivoice',
+      group: 'Voice',
+      name: 'Gemini voice',
+      configured: !!env.GEMINI_API_KEY,
+      vars: 'GEMINI_API_KEY',
+      note: 'Fallback male voice. Listen and approve before relying on its accent.',
+    },
+    {
+      id: 'youtube',
+      group: 'Social & media',
+      name: 'YouTube statistics',
+      configured: !!env.YOUTUBE_API_KEY,
+      vars: 'YOUTUBE_API_KEY',
+      note: 'Reads public views, likes and comments. Uploading stays manual.',
+    },
+    {
+      id: 'linkedin',
+      group: 'Social & media',
+      name: 'LinkedIn posting',
+      configured: !!env.LINKEDIN_ACCESS_TOKEN,
+      vars: 'LINKEDIN_ACCESS_TOKEN',
+      note: 'Text posts to your profile. Token expires about every 60 days.',
+    },
   ];
 }
 
 export async function handle(req: Request, env: Env): Promise<Response> {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
   const path = new URL(req.url).pathname.replace(/^\/api\//, '');
   let database: ReturnType<typeof db> | undefined;
+
   try {
-    if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) throw new HttpError(500, 'SUPABASE_URL and SUPABASE_ANON_KEY are not set on the server');
+    if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+      throw new HttpError(500, 'SUPABASE_URL and SUPABASE_ANON_KEY are not set on the server');
+    }
     if (path === 'health') return json({ ok: true });
+
     database = await authorise(req, env);
     const d = database;
-    if (path === 'status' && req.method === 'GET') return json({ integrations: integrationStatus(env) });
-    if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed');
-    const body: any = await req.json().catch(() => { throw new HttpError(400, 'Invalid request body'); });
+
+    if (path === 'status' && req.method === 'GET') {
+      return json({ integrations: integrationStatus(env) });
+    }
+
+    if (req.method !== 'POST') {
+      throw new HttpError(405, 'Method not allowed');
+    }
+
+    const body: any = await req.json().catch(() => {
+      throw new HttpError(400, 'Invalid request body');
+    });
 
     switch (path) {
       case 'test': {
         const id = str(body.id, 'id', 30);
         if (id === 'gemini' || id === 'workersai') {
-          const only: Env = id === 'gemini' ? { ...env, AI: undefined } : { ...env, GEMINI_API_KEY: undefined };
+          const only: Env =
+            id === 'gemini' ? { ...env, AI: undefined } : { ...env, GEMINI_API_KEY: undefined };
           const r = await complete(only, 'Reply with JSON only.', 'Return {"ok": true}');
           if (!r) throw new HttpError(409, 'Not configured');
           return json({ message: `Working (${r.provider})` });
         }
-        if (id === 'azure' || id === 'geminivoice') { const r = await speak(env, 'Habari, karibu.', 'sw', id === 'azure' ? 'azure' : 'gemini'); return json({ message: `Working: ${r.provider}, ${r.audio.length} bytes of audio` }); }
-        if (id === 'linkedin') { const me = await linkedinWhoami(env); return json({ message: `Token valid for ${me.name ?? me.sub}. Posting is proven only by a first real post.` }); }
-        if (id === 'youtube') { await youtubeStats(env, ['jNQXAC9IVRw']); return json({ message: 'Working' }); }
+        if (id === 'azure' || id === 'geminivoice') {
+          const r = await speak(
+            env,
+            'Habari, karibu.',
+            'sw',
+            id === 'azure' ? 'azure' : 'gemini'
+          );
+          return json({ message: `Working: ${r.provider}, ${r.audio.length} bytes of audio` });
+        }
+        if (id === 'linkedin') {
+          const me = await linkedinWhoami(env);
+          return json({
+            message: `Token valid for ${me.name ?? me.sub}. Posting is proven only by a first real post.`,
+          });
+        }
+        if (id === 'youtube') {
+          await youtubeStats(env, ['jNQXAC9IVRw']);
+          return json({ message: 'Working' });
+        }
         if (id === 'tavily') {
           if (!env.TAVILY_API_KEY) throw new HttpError(409, 'Not configured');
-          await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.TAVILY_API_KEY}` }, body: JSON.stringify({ query: 'GIS', max_results: 1 }) }, 'Tavily');
+          await fetchJson(
+            'https://api.tavily.com/search',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${env.TAVILY_API_KEY}`,
+              },
+              body: JSON.stringify({ query: 'GIS', max_results: 1 }),
+            },
+            'Tavily'
+          );
           return json({ message: 'Working' });
         }
         throw new HttpError(400, 'Unknown integration');
       }
-      case 'trends': return json(await trends(agentOf(body.agent)));
-      case 'inspect': return json(await inspectPage(str(body.url, 'url', 2000)));
+      case 'trends':
+        return json(await trends(agentOf(body.agent)));
+      case 'inspect':
+        return json(await inspectPage(str(body.url, 'url', 2000)));
       case 'research': {
-        const agent = agentOf(body.agent), topic = str(body.topic, 'Topic');
+        const agent = agentOf(body.agent);
+        const topic = str(body.topic, 'Topic');
         const officialUrl = body.url ? str(body.url, 'Website', 2000) : undefined;
         const { sources, failures } = await gather(agent, topic, env, officialUrl);
         let aiError = '';
-        const a = await analyse(env, agent, topic, sources).catch(async e => { aiError = e.message; return analyse({ ...env, AI: undefined, GEMINI_API_KEY: undefined }, agent, topic, sources); });
-        const [row] = await d.insert('research', { agent, topic, summary: a.summary, claims: a.claims, gaps: a.gaps, ai_provider: a.provider });
-        if (sources.length) await d.insert('sources', sources.map(s => ({ ...s, research_id: row.id, agent })));
-        if (a.ideas.length) await d.insert('ideas', a.ideas.map((i: any) => ({ ...i, agent, research_id: row.id })));
-        return json({ id: row.id, sources: sources.length, failures: aiError ? [...failures, 'AI: ' + aiError] : failures });
+        const a = await analyse(env, agent, topic, sources).catch(async (e) => {
+          aiError = e.message;
+          return analyse({ ...env, AI: undefined, GEMINI_API_KEY: undefined }, agent, topic, sources);
+        });
+        const [row] = await d.insert('research', {
+          agent,
+          topic,
+          summary: a.summary,
+          claims: a.claims,
+          gaps: a.gaps,
+          ai_provider: a.provider,
+        });
+        if (sources.length) {
+          await d.insert('sources', sources.map((s) => ({ ...s, research_id: row.id, agent })));
+        }
+        if (a.ideas.length) {
+          await d.insert('ideas', a.ideas.map((i: any) => ({ ...i, agent, research_id: row.id })));
+        }
+        return json({
+          id: row.id,
+          sources: sources.length,
+          failures: aiError ? [...failures, 'AI: ' + aiError] : failures,
+        });
       }
       case 'generate': {
         const agent = agentOf(body.agent);
         const format = body.format as FormatId;
         if (!Object.hasOwn(FORMATS, format)) throw new HttpError(400, 'Unknown format');
         const language = body.language === 'en' ? 'en' : 'sw';
-        const series = AGENTS[agent].series.includes(body.series) ? body.series : AGENTS[agent].series[0];
+        const series = AGENTS[agent].series.includes(body.series)
+          ? body.series
+          : AGENTS[agent].series[0];
         const [research] = await d.get(`research?id=eq.${uuid(body.research_id)}&agent=eq.${agent}`);
         if (!research) throw new HttpError(404, 'Research not found for this agent');
         const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
-        const out = await writeContent(env, { agent, format, language, series, topic: research.topic, summary: research.summary, claims: auditClaims(research.claims, sources), sources });
-        const [row] = await d.insert('content', { agent, research_id: research.id, series, format, language, platform: FORMATS[format].platform, title: (out.data.titles[0] || research.topic).slice(0, 300), data: out.data, ai_provider: out.provider });
+        const out = await writeContent(env, {
+          agent,
+          format,
+          language,
+          series,
+          topic: research.topic,
+          summary: research.summary,
+          claims: auditClaims(research.claims, sources),
+          sources,
+        });
+        const [row] = await d.insert('content', {
+          agent,
+          research_id: research.id,
+          series,
+          format,
+          language,
+          platform: FORMATS[format].platform,
+          title: (out.data.titles[0] || research.topic).slice(0, 300),
+          data: out.data,
+          ai_provider: out.provider,
+        });
         return json({ id: row.id, provider: out.provider });
       }
       case 'tts': {
         const out = await speak(env, str(body.text, 'Narration', 3000), body.language === 'en' ? 'en' : 'sw');
-        return new Response(out.audio as BodyInit, { headers: { 'Content-Type': out.mime, 'X-Voice': out.provider } });
+        return new Response(out.audio as BodyInit, {
+          headers: {
+            'Content-Type': out.mime,
+            'X-Voice': out.provider,
+            ...CORS_HEADERS,
+          },
+        });
       }
       case 'publish/linkedin': {
         const [c] = await d.get(`content?id=eq.${uuid(body.content_id)}`);
         if (!c) throw new HttpError(404, 'Content not found');
-        if (!['approved', 'scheduled', 'failed'].includes(c.status)) throw new HttpError(409, 'Approve the content before publishing');
+        if (!['approved', 'scheduled', 'failed'].includes(c.status)) {
+          throw new HttpError(409, 'Approve the content before publishing');
+        }
         const base = { content_id: c.id, agent: c.agent, platform: 'linkedin', method: 'api' };
-        const text = [c.data.linkedin || c.data.caption, (c.data.hashtags ?? []).join(' ')].filter(Boolean).join('\n\n');
+        const text = [c.data.linkedin || c.data.caption, (c.data.hashtags ?? []).join(' ')]
+          .filter(Boolean)
+          .join('\n\n');
         try {
           const url = await linkedinPost(env, text);
           await d.insert('publications', { ...base, status: 'published', url: url || null });
@@ -128,29 +307,47 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         }
       }
       case 'metrics/youtube': {
-        const pubs: any[] = await d.get('publications?platform=eq.youtube&status=eq.published&url=not.is.null');
-        const withId = pubs.map(p => ({ p, id: youtubeId(p.url) })).filter(x => x.id);
+        const pubs: any[] = await d.get(
+          'publications?platform=eq.youtube&status=eq.published&url=not.is.null'
+        );
+        const withId = pubs.map((p) => ({ p, id: youtubeId(p.url) })).filter((x) => x.id);
         if (!withId.length) return json({ updated: 0 });
-        const stats = await youtubeStats(env, withId.map(x => x.id!));
+        const stats = await youtubeStats(env, withId.map((x) => x.id!));
         const today = new Date().toISOString().slice(0, 10);
         let updated = 0;
         for (const { p, id } of withId) {
           const s = stats.find((x: any) => x.id === id);
           if (!s) continue;
-          const row = { publication_id: p.id, recorded_on: today, views: s.views, likes: s.likes, comments: s.comments, source: 'youtube-api' };
-          const [existing] = await d.get(`metrics?publication_id=eq.${p.id}&recorded_on=eq.${today}`);
-          await (existing ? d.patch(`metrics?id=eq.${existing.id}`, row) : d.insert('metrics', row));
+          const row = {
+            publication_id: p.id,
+            recorded_on: today,
+            views: s.views,
+            likes: s.likes,
+            comments: s.comments,
+            source: 'youtube-api',
+          };
+          const [existing] = await d.get(
+            `metrics?publication_id=eq.${p.id}&recorded_on=eq.${today}`
+          );
+          await (existing
+            ? d.patch(`metrics?id=eq.${existing.id}`, row)
+            : d.insert('metrics', row));
           updated++;
         }
         return json({ updated });
       }
-      default: throw new HttpError(404, 'Unknown endpoint');
+      default:
+        throw new HttpError(404, 'Unknown endpoint');
     }
   } catch (e: any) {
     const status = e instanceof HttpError ? e.status : 500;
     const message = e instanceof HttpError ? e.message : 'Unexpected server error';
     console.error(path, status, e.message);
-    if (status >= 500 && database) await database.insert('logs', { level: 'error', event: path, detail: String(e.message).slice(0, 500) }).catch(() => {});
+    if (status >= 500 && database) {
+      await database
+        .insert('logs', { level: 'error', event: path, detail: String(e.message).slice(0, 500) })
+        .catch(() => {});
+    }
     return json({ error: message }, status);
   }
 }
