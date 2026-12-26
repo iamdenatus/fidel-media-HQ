@@ -341,7 +341,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     }
   } catch (e: any) {
     const status = e instanceof HttpError ? e.status : 500;
-    const message = e instanceof HttpError ? e.message : 'Unexpected server error';
+    const message = e instanceof HttpError ? e.message : (e?.message || String(e) || 'Unexpected server error');
     console.error(path, status, e.message);
     if (status >= 500 && database) {
       await database
