@@ -13,3 +13,11 @@ binding = "AI"
 
 [vars]
 SUPABASE_URL = "https://aulopnrdkbhlpuntxjja.supabase.co"
+
+# TEMPORARY self-test (remove afterwards)
+[triggers]
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "SELFTEST"
+id = "1548117749af4a0ea99dde92811742ed"

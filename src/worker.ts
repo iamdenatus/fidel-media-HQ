@@ -1,7 +1,12 @@
 import { handle } from '../server/router';
+import { selftest } from '../server/selftest';
 import type { Env } from '../server/env';
 
 export default {
+  async scheduled(c: { scheduledTime: number }, env: any) {
+    if (env.SELFTEST) await selftest(env, c.scheduledTime);
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith('/api/')) return handle(request, env);
