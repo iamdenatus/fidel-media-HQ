@@ -5,7 +5,8 @@ compatibility_date = "2026-10-01"
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/config.js"]
+binding = "ASSETS"
 
 [ai]
 binding = "AI"

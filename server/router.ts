@@ -5,6 +5,7 @@ import { Env, HttpError, fetchJson } from './env';
 import { analyse, complete, geminiModel, workersModel, writeContent } from './ai';
 import { gather, trends, inspectPage } from './research';
 import { speak } from './voice';
+import { findVisual } from './visuals';
 import { linkedinPost, linkedinWhoami, youtubeId, youtubeStats } from './social';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -110,7 +111,7 @@ export function integrationStatus(env: Env) {
       name: 'Gemini voice',
       configured: !!env.GEMINI_API_KEY,
       vars: 'GEMINI_API_KEY',
-      note: 'Fallback male voice. Listen and approve before relying on its accent.',
+      note: 'Male voice, used when Azure is absent or fails. Listen and approve before relying on its accent.',
     },
     {
       id: 'youtube',
@@ -276,13 +277,21 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         return json({ id: row.id, provider: out.provider });
       }
       case 'tts': {
-        const out = await speak(env, str(body.text, 'Narration', 3000), body.language === 'en' ? 'en' : 'sw');
-        return new Response(out.audio as BodyInit, {
-          headers: {
-            'Content-Type': out.mime,
-            'X-Voice': out.provider,
-            ...CORS_HEADERS,
-          },
+        const only = ['azure', 'gemini', 'workers'].includes(body.voice) ? body.voice : undefined;
+        const out = await speak(env, str(body.text, 'Narration', 3000), body.language === 'en' ? 'en' : 'sw', only);
+        return new Response(out.audio as Uint8Array<ArrayBuffer>, {
+          headers: { 'Content-Type': out.mime, 'X-Voice': out.provider, 'X-Voice-Id': out.id, ...CORS_HEADERS },
+        });
+      }
+      case 'visual': {
+        const scene = { heading: String(body.heading ?? '').slice(0, 200), narration: String(body.narration ?? '').slice(0, 3000), visual: String(body.visual ?? '').slice(0, 600) };
+        if (!scene.heading && !scene.narration && !scene.visual) throw new HttpError(400, 'The scene is empty');
+        const out = await findVisual(env, {
+          topic: str(body.topic, 'Title'), agent: agentOf(body.agent), scene, illustrate: body.illustrate === true,
+          exclude: Array.isArray(body.exclude) ? body.exclude.map(String).slice(0, 40) : [],
+        });
+        return new Response(out.body as ArrayBuffer, {
+          headers: { 'Content-Type': out.mime, 'X-Name': encodeURIComponent(out.name), 'X-Credit': encodeURIComponent(out.credit), 'X-License': out.license, ...CORS_HEADERS },
         });
       }
       case 'publish/linkedin': {

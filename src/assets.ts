@@ -1,0 +1,126 @@
+/** Voice and visual assets: create once, keep in Supabase storage, load again next time. */
+import { apiRaw, q, slug, supabase } from './lib';
+import { encodeWav, rms, SILENCE, splitText } from '../shared/speech';
+import type { Scene } from '../shared/types';
+
+export interface Voice { buffer: AudioBuffer; provider: string; key: string }
+interface Item { id: string; agent: string; language: string }
+
+const RATE = 24000;
+const folder = (c: Item) => `${c.agent}/voice/${c.id}`;
+const bucket = () => supabase.storage.from('media');
+
+/** The key follows the words: edit the narration and the old recording no longer matches. */
+export async function voiceKey(language: string, narration: string) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${language}|${narration.trim()}`));
+  return [...new Uint8Array(h)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function decode(ac: AudioContext, data: ArrayBuffer) {
+  const buffer = await ac.decodeAudioData(data).catch(() => { throw new Error('That audio could not be decoded'); });
+  if (rms(buffer.getChannelData(0)) < SILENCE) throw new Error('That audio is silent');
+  return buffer;
+}
+
+async function save(c: Item, key: string, tag: string, body: Blob, existing: string[]) {
+  const name = `${key}.${tag}`;
+  await q(bucket().upload(`${folder(c)}/${name}`, body, { contentType: body.type, upsert: true }));
+  const stale = existing.filter(n => n.startsWith(key + '.') && n !== name).map(n => `${folder(c)}/${n}`);
+  if (stale.length) await q(bucket().remove(stale));
+}
+
+const list = async (c: Item) => (await q<{ name: string }[]>(bucket().list(folder(c), { limit: 200 }))).map(f => f.name);
+
+export async function loadVoices(c: Item, scenes: Scene[], ac: AudioContext): Promise<(Voice | null)[]> {
+  const names = await list(c);
+  return Promise.all(scenes.map(async s => {
+    if (!s.narration.trim()) return null;
+    const key = await voiceKey(c.language, s.narration);
+    const name = names.find(n => n.startsWith(key + '.'));
+    if (!name) return null;
+    // A damaged or silent file counts as missing, so it is simply made again.
+    try {
+      const blob = await q<Blob>(bucket().download(`${folder(c)}/${name}`));
+      const tag = name.split('.')[1];
+      return { buffer: await decode(ac, await blob.arrayBuffer()), provider: tag === 'own' ? 'own recording' : tag.replace('_', ':'), key };
+    } catch { return null; }
+  }));
+}
+
+export async function uploadVoice(c: Item, narration: string, file: File, ac: AudioContext): Promise<Voice> {
+  const buffer = await decode(ac, await file.arrayBuffer());
+  const key = await voiceKey(c.language, narration);
+  await save(c, key, 'own', new Blob([file], { type: file.type || 'audio/wav' }), await list(c));
+  return { buffer, provider: 'own recording', key };
+}
+
+async function synthesise(c: Item, narration: string, ac: AudioContext, voice?: string) {
+  const parts: AudioBuffer[] = [];
+  let provider = '', id = voice;
+  for (const text of splitText(narration)) {
+    const res = await apiRaw('tts', { text, language: c.language, voice: id });
+    const got = res.headers.get('x-voice-id') ?? '';
+    provider = res.headers.get('x-voice') ?? '';
+    id = got || id; // every later part must use the same voice
+    parts.push(await decode(ac, await res.arrayBuffer()));
+  }
+  const rate = parts[0].sampleRate, samples = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { samples.set(p.getChannelData(0), at); at += p.length; }
+  const buffer = ac.createBuffer(1, samples.length, rate);
+  buffer.copyToChannel(samples, 0);
+  return { buffer, provider, id: id ?? '' };
+}
+
+/** Downsampled so a long script stays well inside the 50 MB storage limit. */
+async function toWav(buffer: AudioBuffer) {
+  const off = new OfflineAudioContext(1, Math.ceil(buffer.duration * RATE), RATE);
+  const n = off.createBufferSource(); n.buffer = buffer; n.connect(off.destination); n.start();
+  return new Blob([encodeWav((await off.startRendering()).getChannelData(0), RATE)], { type: 'audio/wav' });
+}
+
+/**
+ * Fills every scene that has no narration audio. All generated scenes share one voice:
+ * if the preferred provider fails part-way, the earlier generated scenes are redone with the fallback.
+ */
+export async function generateVoices(c: Item, scenes: Scene[], have: (Voice | null)[], ac: AudioContext,
+  onScene: (i: number, v: Voice) => void, onStep: (text: string) => void) {
+  const out = [...have];
+  const used = () => out.filter(v => v && v.provider !== 'own recording') as Voice[];
+  let pinned: string | undefined = used()[0]?.provider.split(':')[0];
+  let restarted = false;
+  for (let i = 0; i < scenes.length; i++) {
+    const narration = scenes[i].narration;
+    if (!narration.trim() || out[i]) continue;
+    onStep(`Generating voiceover: scene ${i + 1} of ${scenes.length}`);
+    let made;
+    try { made = await synthesise(c, narration, ac, pinned); }
+    catch (e) {
+      if (!pinned || restarted) throw e;
+      restarted = true;
+      made = await synthesise(c, narration, ac); // the pinned voice failed: let the server choose
+      if (made.id !== pinned) {
+        out.forEach((v, k) => { if (v && v.provider !== 'own recording') out[k] = null; });
+        pinned = made.id; i = -1; continue;
+      }
+    }
+    pinned = made.id || pinned;
+    const key = await voiceKey(c.language, narration);
+    await save(c, key, made.provider.replace(':', '_'), await toWav(made.buffer), await list(c));
+    out[i] = { buffer: made.buffer, provider: made.provider, key };
+    onScene(i, out[i]!);
+  }
+  return out;
+}
+
+/** Finds or makes one image for a scene and files it in the media library. Returns the new asset id. */
+export async function generateVisual(c: { id: string; agent: string; title: string }, scene: Scene, exclude: string[], illustrate = false) {
+  const res = await apiRaw('visual', { topic: c.title, agent: c.agent, heading: scene.heading, narration: scene.narration, visual: scene.visual, exclude, illustrate });
+  const blob = await res.blob();
+  const header = (k: string) => decodeURIComponent(res.headers.get(k) ?? '');
+  const name = header('x-name') || 'Scene visual', ext = blob.type.split('/')[1] || 'jpg';
+  const path = `${c.agent}/${crypto.randomUUID()}-${slug(scene.heading || 'scene')}.${ext}`;
+  await q(bucket().upload(path, blob, { contentType: blob.type }));
+  const row = await q<{ id: string }>(supabase.from('media').insert({ agent: c.agent, content_id: c.id, name, path, mime: blob.type, credit: header('x-credit') || 'Unknown', license: res.headers.get('x-license') ?? 'generated' }).select('id').single());
+  return { id: row.id, source: name };
+}

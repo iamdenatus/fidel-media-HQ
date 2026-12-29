@@ -17,6 +17,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input?.url ?? input);
   if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
   const h = new URL(url).hostname;
+  if (PRODUCE && h.endsWith('tts.speech.microsoft.com')) return new Response(new Uint8Array(speech(String(init.body))));
+  if (PRODUCE && h === 'commons.wikimedia.org') return reply({ query: { pages: { 1: { index: 1, title: 'File:Obsidian graph view.png', imageinfo: [{ url: 'https://upload.wikimedia.org/x.jpg', width: 1600, mime: 'image/png', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Obsidian_graph_view.png', extmetadata: { LicenseShortName: { value: 'CC BY-SA 4.0' }, Artist: { value: '<a>Fixture Author</a>' } } }] } } } });
+  if (PRODUCE && h === 'upload.wikimedia.org') return new Response(new Uint8Array(picture()), { headers: { 'content-type': 'image/jpeg' } });
   if (h.endsWith('wikipedia.org')) return reply({ query: { pages: { 1: { index: 1, title: 'QGIS', fullurl: `https://${h}/wiki/QGIS`, extract: 'QGIS is a free and open-source geographic information system used to view, edit and analyse geospatial data.' } } } });
   if (h === 'api.crossref.org') return reply({ message: { items: [{ title: ['Fixture paper on QGIS'], URL: 'https://doi.org/10.0000/fixture', issued: { 'date-parts': [[2024]] } }] } });
   if (h === 'api.github.com') return reply({ items: [{ full_name: 'qgis/QGIS', html_url: 'https://github.com/qgis/QGIS', description: 'Fixture', stargazers_count: 1, pushed_at: '2026-12-01' }] });
@@ -25,6 +28,23 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (h === 'science.nasa.gov') return reply('<rss><item><title>Fixture QGIS map</title><link>https://science.nasa.gov/x</link><description>d</description></item></rss>');
   throw new Error('No fixture for ' + h);
 }) as typeof fetch;
+
+// PRODUCE=1 also stands in for Azure Speech (offline espeak-ng), Wikimedia Commons and Workers AI.
+const PRODUCE = !!process.env.PRODUCE;
+const speech = (ssml: string) => {
+  const words = ssml.replace(/<[^>]*>/g, ' ').trim();
+  const wav = execFileSync('espeak-ng', ['-v', 'sw', '--stdout', words], { maxBuffer: 50e6 });
+  return execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-f', 'mp3', 'pipe:1'], { input: wav, maxBuffer: 50e6 });
+};
+let pictures = 0;
+const picture = () => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=1024x1024:rate=1,hue=h=${(pictures++ * 67) % 360}`, '-frames:v', '1', '-f', 'mjpeg', 'pipe:1']);
+const fakeAI = {
+  async run(model: string, input: any) {
+    if (model.includes('flux')) return { image: picture().toString('base64') };
+    const note = input.messages[1].content as string;
+    return { response: { query: /Obsidian/.test(note) && /Graph/.test(note) ? 'Obsidian graph' : '', prompt: 'fixture' } };
+  },
+};
 
 const sql = (q: string) => execFileSync('psql', ['-h', '/tmp', '-p', '5439', '-U', 'postgres', '-d', 'fmhq', '-tAc', q]).toString();
 const token = (email: string) => new SignJWT({ role: 'authenticated', email }).setProtectedHeader({ alg: 'HS256' }).setSubject(users[email]).setExpirationTime('2h').sign(SECRET);
@@ -50,10 +70,20 @@ http.createServer(async (req, res) => {
     }
     if (p === '/auth/v1/user') { const u = await userOf(req.headers.authorization); return u ? send(200, u) : send(401, { message: 'bad token' }); }
     if (p === '/auth/v1/logout') return send(204, '');
+    if (p.startsWith('/storage/v1/object/list/')) {
+      const bucket = p.split('/').pop()!, q = JSON.parse(body.toString());
+      const prefix = `${bucket}/${q.prefix}/`;
+      return send(200, [...files.keys()].filter(k => k.startsWith(prefix)).map(k => ({ name: k.slice(prefix.length) })));
+    }
+    if (p.startsWith('/storage/v1/object/') && req.method === 'DELETE') {
+      const bucket = p.split('/').pop()!;
+      for (const k of JSON.parse(body.toString()).prefixes) files.delete(`${bucket}/${k}`);
+      return send(200, []);
+    }
     if (p.startsWith('/storage/v1/object/')) {
       if (!(await userOf(req.headers.authorization))) return send(401, {});
       const key = p.replace('/storage/v1/object/', '').replace(/^authenticated\//, '');
-      if (req.method === 'POST') {
+      if (req.method === 'POST' || req.method === 'PUT') {
         const form = await new Response(new Uint8Array(body), { headers: { 'content-type': req.headers['content-type']! } }).formData().catch(() => null);
         const f = form ? ([...form.values()].find(v => typeof v !== 'string') as File) : null;
         files.set(key, { body: f ? Buffer.from(await f.arrayBuffer()) : body, type: f?.type ?? String(req.headers['content-type']) });
@@ -69,7 +99,7 @@ http.createServer(async (req, res) => {
       return send(r.status, Buffer.from(await r.arrayBuffer()), r.headers.get('content-type') ?? 'application/json');
     }
     if (p.startsWith('/api/')) {
-      const r = await handle(new Request(url, { method: req.method, headers: req.headers as any, body: body.length ? body : undefined }), { SUPABASE_URL: 'http://127.0.0.1:' + PORT, SUPABASE_ANON_KEY: 'anon-test' });
+      const r = await handle(new Request(url, { method: req.method, headers: req.headers as any, body: body.length ? body : undefined }), { SUPABASE_URL: 'http://127.0.0.1:' + PORT, SUPABASE_ANON_KEY: 'anon-test', ...(PRODUCE ? { AI: fakeAI, AZURE_SPEECH_KEY: 'test', AZURE_SPEECH_REGION: 'eastus' } : {}) });
       res.writeHead(r.status, Object.fromEntries(r.headers)); return res.end(Buffer.from(await r.arrayBuffer()));
     }
     const file = 'dist' + (p !== '/' && existsSync('dist' + p) ? p : '/index.html');

@@ -1,7 +1,8 @@
 export interface Env {
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
-  AI?: { run(model: string, input: unknown): Promise<any> };
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+  AI?: { run(model: string, input: unknown, options?: unknown): Promise<any> };
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GEMINI_TTS_MODEL?: string;

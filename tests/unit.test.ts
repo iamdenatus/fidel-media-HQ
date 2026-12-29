@@ -7,7 +7,9 @@ import { emptyData, normalizeData, type Source } from '../shared/types';
 import { assertPublicUrl } from '../server/research';
 import { youtubeId } from '../server/social';
 import { analyse, parseJson, template, writeContent } from '../server/ai';
-import { speak, wavFromPcm } from '../server/voice';
+import { speak, voiceOrder, wavFromPcm } from '../server/voice';
+import { commons, findVisual, relevant } from '../server/visuals';
+import { rms, SILENCE, splitText } from '../shared/speech';
 
 const src = (ref: string, url: string, kind: string, excerpt: string): Source => ({ ref, url, kind, excerpt, title: 't', publisher: 'p' });
 
@@ -86,5 +88,54 @@ describe('AI and voice adapters (mocked providers)', () => {
     const r = await speak({ ...env, AZURE_SPEECH_KEY: 'a', AZURE_SPEECH_REGION: 'eastus' }, 'A & <b>', 'sw');
     expect(r.provider).toBe('azure:sw-TZ-DaudiNeural');
     expect(f.mock.calls[0][1].body).toContain('A &amp; &lt;b&gt;');
+  });
+});
+
+describe('long scripts and voice fallback', () => {
+  const env = { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' };
+  afterEach(() => vi.unstubAllGlobals());
+  it('splits long narration without losing words', () => {
+    const text = 'Sentensi hii ni ya majaribio kabisa. '.repeat(100).trim();
+    const parts = splitText(text, 200);
+    expect(parts.every(p => p.length <= 200 && p.endsWith('.'))).toBe(true);
+    expect(parts.join(' ')).toBe(text);
+    expect(splitText('a'.repeat(450), 200).map(p => p.length)).toEqual([200, 200, 50]);
+  });
+  it('falls back to Gemini when Azure fails, but not when a voice is pinned', async () => {
+    const wav = btoa(String.fromCharCode(...wavFromPcm(new Uint8Array(8))));
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => String(u).includes('microsoft') ? new Response('no', { status: 401 })
+      : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { data: wav } }] } }] }))));
+    const all = { ...env, AZURE_SPEECH_KEY: 'a', AZURE_SPEECH_REGION: 'eastus', GEMINI_API_KEY: 'g' };
+    expect((await speak(all, 'Habari', 'sw')).id).toBe('gemini');
+    await expect(speak(all, 'Habari', 'sw', 'azure')).rejects.toThrow(/Azure Speech failed/);
+  });
+  it('has no Cloudflare voice for Kiswahili', () => {
+    const ai = { ...env, AI: { run: async () => null } };
+    expect(voiceOrder(ai, 'sw')).toEqual([]);
+    expect(voiceOrder(ai, 'en')).toEqual(['workers']);
+  });
+  it('detects silence', () => {
+    expect(rms(new Float32Array(100))).toBeLessThan(SILENCE);
+    expect(rms(new Float32Array(100).fill(0.1))).toBeGreaterThan(SILENCE);
+  });
+});
+
+describe('scene visuals', () => {
+  const env = { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' };
+  afterEach(() => vi.unstubAllGlobals());
+  const page = (title: string, licence: string, index: number) => ({ index, title, imageinfo: [{ url: 'https://upload.wikimedia.org/a.jpg', width: 1600, mime: 'image/jpeg', descriptionurl: 'https://commons.wikimedia.org/wiki/' + title, extmetadata: { LicenseShortName: { value: licence }, Artist: { value: '<a>Jane</a>' } } }] });
+  it('keeps only relevant, openly licensed images', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ query: { pages: {
+      1: page('File:Flooded farmland.jpg', 'CC BY-SA 4.0', 1), 2: page('File:Cute cat.jpg', 'CC0', 2), 3: page('File:Flooded farmland 2.jpg', 'Fair use', 3) } } }))));
+    const found = await commons('flooded farmland');
+    expect(found.map(f => f.title)).toEqual(['File:Flooded farmland.jpg']);
+    expect(found[0].credit).toBe('Jane / Wikimedia Commons, CC BY-SA 4.0');
+  });
+  it('labels generated pictures as illustrations', async () => {
+    const out = await findVisual({ ...env, AI: { run: async (m: string) => (m.includes('flux') ? { image: btoa('jpg') } : { response: { query: '', prompt: 'p' } }) } },
+      { topic: 't', agent: 'tech', scene: { heading: 'h', narration: 'n', visual: 'v' }, exclude: [] });
+    expect(out.license).toBe('generated');
+    expect(out.credit).toMatch(/not a real photograph/);
+    expect(relevant('Sentinel-2 satellite', 'A cat on a sofa')).toBe(false);
   });
 });

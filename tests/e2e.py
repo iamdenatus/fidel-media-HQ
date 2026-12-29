@@ -71,10 +71,12 @@ with sync_playwright() as p:
 
     page.get_by_role("link", name="Video & images").click()
     video_url = page.url
-    page.get_by_label("Or upload your own voice").set_input_files(f"{OUT}/voice.wav")
-    expect(page.get_by_role("button", name="Play voice")).to_be_visible(); ok("own voice recording accepted")
     page.get_by_role("button", name="Generate voiceover").click()
     expect(page.get_by_role("alert")).to_contain_text("No voice provider"); ok("missing voice provider reported honestly")
+    page.get_by_role("button", name="Render video").click()
+    expect(page.get_by_role("alert")).to_contain_text("has no voiceover"); ok("silent render is refused")
+    page.get_by_label("Or upload your own voice").set_input_files(f"{OUT}/voice.wav")
+    expect(page.get_by_role("button", name="Play voice")).to_be_visible(); ok("own voice recording accepted")
     page.get_by_role("button", name="Render video").click()
     expect(page.locator("video")).to_be_visible(timeout=60000)
     expect(page.get_by_text("Preview only.")).to_be_visible(); ok("video renders; export locked before approval")
@@ -90,8 +92,7 @@ with sync_playwright() as p:
     page.get_by_label("Credit line").fill("Picha: FMHQ")
     page.get_by_role("button", name="Upload", exact=True).click()
     expect(page.get_by_role("status")).to_contain_text("Asset uploaded"); ok("media upload with credit and rights")
-    page.get_by_label("Or upload your own voice").set_input_files(f"{OUT}/voice.wav")
-    expect(page.get_by_role("button", name="Play voice")).to_be_visible()
+    expect(page.get_by_role("button", name="Play voice")).to_be_visible(); ok("stored voice is restored after leaving the page")
     page.get_by_role("button", name="Render video").click()
     expect(page.get_by_role("link", name="Export")).to_be_visible(timeout=60000)
     with page.expect_download() as d:
