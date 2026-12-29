@@ -54,11 +54,21 @@ export async function uploadVoice(c: Item, narration: string, file: File, ac: Au
   return { buffer, provider: 'own recording', key };
 }
 
+async function patiently<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await call(); }
+    catch (e: any) {
+      if (attempt >= 2 || !/\(429\)/.test(e.message)) throw e;
+      await new Promise(r => setTimeout(r, 25000));
+    }
+  }
+}
+
 async function synthesise(c: Item, narration: string, ac: AudioContext, voice?: string) {
   const parts: AudioBuffer[] = [];
   let provider = '', id = voice;
   for (const text of splitText(narration)) {
-    const res = await apiRaw('tts', { text, language: c.language, voice: id });
+    const res = await patiently(() => apiRaw('tts', { text, language: c.language, voice: id }));
     const got = res.headers.get('x-voice-id') ?? '';
     provider = res.headers.get('x-voice') ?? '';
     id = got || id; // every later part must use the same voice
