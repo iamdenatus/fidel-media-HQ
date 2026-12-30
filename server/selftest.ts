@@ -13,9 +13,6 @@ const EN = 'Welcome to FIDEL MEDIA HQ. Today we look at how satellite images hel
 
 export async function selftest(env: Env & { SELFTEST: any }, now: number) {
   const kv = env.SELFTEST;
-  let start = Number(await kv.get('start'));
-  if (!start) { start = now; await kv.put('start', String(start)); }
-  const step = Math.round((now - start) / 60000);
   const save = (name: string, value: unknown) => kv.put(name, JSON.stringify(value));
   const script = async () => JSON.parse((await kv.get('script')) ?? 'null');
   const voice = async (name: string, text: string, lang: 'sw' | 'en', only: string) => {
@@ -52,7 +49,7 @@ export async function selftest(env: Env & { SELFTEST: any }, now: number) {
     }],
     ...Array.from({ length: 6 }, (_, i): [string, () => Promise<void>] => [`visual-${i}`, async () => {
       const s = await script(), scene = s?.scenes[i];
-      if (!scene) return;
+      if (!scene) return save(`visual-${i}`, { skipped: true });
       const used: string[] = [];
       for (let k = 0; k < i; k++) used.push(JSON.parse((await kv.get(`visual-${k}`)) ?? '{}').name);
       const t = Date.now(), out = await findVisual(env, { topic: s.titles[0], agent: 'spatial', scene, exclude: used });
@@ -61,7 +58,8 @@ export async function selftest(env: Env & { SELFTEST: any }, now: number) {
     }]),
     ...Array.from({ length: 6 }, (_, i): [string, () => Promise<void>] => [`narration-${i}`, async () => {
       const scene = (await script())?.scenes[i];
-      if (scene) await voice(`narration-${i}`, scene.narration, 'sw', 'gemini');
+      if (!scene) return save(`narration-${i}`, { skipped: true });
+      await voice(`narration-${i}`, scene.narration, 'sw', 'gemini');
     }]),
     ['research-tech', async () => {
       const r = await gather('tech', 'Obsidian note taking app', env);
@@ -73,8 +71,13 @@ export async function selftest(env: Env & { SELFTEST: any }, now: number) {
       await save('youtube', { channel: c.channel, videos: c.videos.slice(0, 3), count: c.videos.length, byHandle });
     }],
   ];
-  const job = jobs[step];
+  // One unfinished job at a time, in order.
+  if (now - Number((await kv.get('busy')) ?? 0) < 5 * 60000) return;
+  const done = new Set((await kv.list()).keys.map((k: { name: string }) => k.name));
+  const job = jobs.find(([name]) => !done.has(name));
   if (!job) return;
+  await kv.put('busy', String(now));
   try { await job[1](); }
   catch (e: any) { await save(job[0], { ok: false, error: String(e?.message ?? e).split(env.GEMINI_API_KEY || '\0').join('[key]').slice(0, 600) }); }
+  await kv.delete('busy');
 }

@@ -16,7 +16,7 @@ VAPID_PUBLIC_KEY = "BIa1Cv6LeJpOZRIpUPUexifzBD4_x0fj707HwPSkbv-AxHIr5I4YQGubiYom
 APP_URL = "https://fidel-media-hq.fideldenatus.workers.dev"
 SUPABASE_URL = "https://aulopnrdkbhlpuntxjja.supabase.co"
 
-# TEMPORARY self-test (remove afterwards)
+# Every minute: reminders and scheduled posting. SELFTEST below is temporary.
 [triggers]
 crons = ["* * * * *"]
 
