@@ -9,6 +9,7 @@ export default function Overview() {
     content: await q<any[]>(supabase.from('content').select('id,agent,title,status,updated_at').order('updated_at', { ascending: false })),
     research: await q<any[]>(supabase.from('research').select('id,agent')),
     slots: await q<any[]>(supabase.from('slots').select('*')),
+    due: await q<any[]>(supabase.from('schedule_items').select('id,publish_at').eq('state', 'planned').lt('publish_at', new Date(Date.now() + 86400000).toISOString())),
   }), []);
   if (error) return <Problem error={error} />;
   if (!data) return <Loading />;
@@ -17,6 +18,7 @@ export default function Overview() {
   const week = occurrences(data.slots, today, ymd(new Date(Date.parse(today) + 6 * 86400000)));
   return (
     <Page title="Overview" intro="Two independent agents, one editorial desk.">
+      {data.due.length > 0 && <Card><p className="text-sm">{data.due.filter(i => Date.parse(i.publish_at) < Date.now()).length} post(s) overdue, {data.due.filter(i => Date.parse(i.publish_at) >= Date.now()).length} due within 24 hours. <Link to="/calendar" className="underline">Open the calendar</Link></p></Card>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[['Drafts', 'draft'], ['Waiting for approval', 'pending'], ['Approved or scheduled', 'approved'], ['Published', 'published']].map(([label, s]) => (
           <Card key={s}><p className="text-3xl font-serif">{s === 'approved' ? count('approved') + count('scheduled') : count(s)}</p><p className="text-sm text-muted">{label}</p></Card>

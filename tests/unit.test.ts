@@ -1,3 +1,5 @@
+import { parseFeed } from '../server/youtube';
+import { measuredSlots, plan, toIcs, type Platform } from '../shared/planner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { auditClaims } from '../shared/evidence';
 import { checkQuality } from '../shared/quality';
@@ -137,5 +139,42 @@ describe('scene visuals', () => {
     expect(out.license).toBe('generated');
     expect(out.credit).toMatch(/not a real photograph/);
     expect(relevant('Sentinel-2 satellite', 'A cat on a sofa')).toBe(false);
+  });
+});
+
+describe('publishing planner', () => {
+  const now = Date.parse('2026-12-30T10:00:00+03:00');
+  const item = (id: string, format = 'short', platform: Platform = 'youtube') => ({ id, format, platform });
+  it('uses East Africa Time estimates and spaces posts out', () => {
+    const out = plan([item('a'), item('b'), item('c')], [], [], now);
+    expect(out.map(o => o.publish_at)).toEqual(['2026-12-31T16:00:00.000Z', '2027-01-03T16:00:00.000Z', '2027-01-05T16:00:00.000Z']);
+    expect(out.every(o => o.basis === 'estimate')).toBe(true);
+  });
+  it('never puts two posts on one platform on the same day', () => {
+    const out = plan([item('a')], [{ platform: 'youtube', publish_at: '2026-12-31T08:00:00Z' }], [], now);
+    expect(out[0].publish_at.startsWith('2026-12-31')).toBe(false);
+  });
+  it('switches to measured times only with enough data', () => {
+    const post = (day: number, views: number) => ({ platform: 'youtube', published_at: `2026-12-${String(day).padStart(2, "0")}T07:00:00+03:00`, views, recorded_on: '2026-12-29' });
+    const few = [post(5, 900), post(12, 900), post(19, 900)];
+    expect(measuredSlots(few, 'youtube')).toEqual([]);
+    const enough = [...few, ...[6, 7, 8, 9, 10].map(d => post(d, 10))];
+    expect(measuredSlots(enough, 'youtube')[0].slot).toEqual([6, '07:00']);
+    expect(plan([item('a')], [], enough, now)[0]).toMatchObject({ basis: 'measured', publish_at: '2027-01-02T04:00:00.000Z' });
+  });
+  it('writes calendar files with both alarms', () => {
+    const ics = toIcs([{ id: '1', publish_at: '2026-12-31T16:00:00Z', title: 'A, B', platform: 'youtube' }]);
+    expect(ics).toContain('DTSTART:20261231T160000Z');
+    expect(ics.match(/BEGIN:VALARM/g)).toHaveLength(2);
+    expect(ics).toContain('A\\, B');
+  });
+});
+
+describe('public YouTube feed', () => {
+  it('reads measured figures and labels calculations', () => {
+    const xml = '<feed><title>Chan</title><entry><yt:videoId>abcdefghijk</yt:videoId><title>A &amp; B</title><link rel="alternate" href="https://www.youtube.com/watch?v=abcdefghijk"/><published>2026-12-20T00:00:00+00:00</published><media:group><media:community><media:starRating count="50" average="5.00"/><media:statistics views="1000"/></media:community></media:group></entry></feed>';
+    const out = parseFeed(xml, Date.parse('2026-12-30T00:00:00Z'));
+    expect(out.channel).toBe('Chan');
+    expect(out.videos[0]).toMatchObject({ title: 'A & B', views: 1000, likes: 50, viewsPerDay: 100, likeRate: 5 });
   });
 });

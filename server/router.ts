@@ -6,6 +6,9 @@ import { analyse, complete, geminiModel, workersModel, writeContent } from './ai
 import { gather, trends, inspectPage } from './research';
 import { speak } from './voice';
 import { findVisual } from './visuals';
+import { push } from './push';
+import { publicChannel } from './youtube';
+import { vapidOf } from './tick';
 import { linkedinPost, linkedinWhoami, youtubeId, youtubeStats } from './social';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -153,6 +156,10 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       return json({ integrations: integrationStatus(env) });
     }
 
+    if (path === 'push/key' && req.method === 'GET') {
+      return json({ key: vapidOf(env)?.publicKey ?? null, background: !!env.CRON_SECRET });
+    }
+
     if (req.method !== 'POST') {
       throw new HttpError(405, 'Method not allowed');
     }
@@ -208,6 +215,18 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         }
         throw new HttpError(400, 'Unknown integration');
       }
+      case 'push/test': {
+        const vapid = vapidOf(env);
+        if (!vapid) throw new HttpError(409, 'Notification keys are not configured on the server');
+        const subs: any[] = await d.get('push_subscriptions?select=endpoint,p256dh,auth');
+        if (!subs.length) throw new HttpError(409, 'Turn notifications on first');
+        const results = await Promise.all(subs.slice(0, 8).map((s) => push(s, { title: 'FIDEL MEDIA HQ', body: 'Test notification. Reminders will look like this.', url: '/calendar' }, vapid)));
+        const sent = results.filter((r) => r.ok).length;
+        if (!sent) throw new HttpError(502, results[0].error ?? 'Not delivered');
+        return json({ message: `Accepted by the push service for ${sent} device(s)` });
+      }
+      case 'youtube/public':
+        return json(await publicChannel(str(body.channel, 'Channel', 200)));
       case 'trends':
         return json(await trends(agentOf(body.agent)));
       case 'inspect':

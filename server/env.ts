@@ -13,6 +13,10 @@ export interface Env {
   TAVILY_API_KEY?: string;
   YOUTUBE_API_KEY?: string;
   LINKEDIN_ACCESS_TOKEN?: string;
+  CRON_SECRET?: string;
+  VAPID_PRIVATE_JWK?: string;
+  VAPID_PUBLIC_KEY?: string;
+  APP_URL?: string;
 }
 
 export class HttpError extends Error {

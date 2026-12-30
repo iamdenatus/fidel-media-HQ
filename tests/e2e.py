@@ -118,6 +118,29 @@ with sync_playwright() as p:
     page.get_by_label("Planned time (EAT)").fill("2026-12-28T18:00")
     page.get_by_role("button", name="Schedule", exact=True).click()
     page.get_by_role("tab", name="Scheduled (1)").click(); ok("scheduling")
+    nav("Content Calendar")
+    expect(page.get_by_role("link", name="18:00 youtube: QGIS kwa Kiswahili (missed)")).to_be_visible()
+    page.get_by_label("Label").first.fill("Muhtasari wa Wiki")
+    page.get_by_role("button", name="Save", exact=True).first.click()
+    expect(page.get_by_role("status")).to_contain_text("Saved"); ok("calendar shows booking and schedule is editable"); page.reload()
+
+    # schedule entry: reschedule, pause, resume, calendar file
+    expect(page.get_by_text("time chosen by you")).to_be_visible(); ok("scheduled item is listed with its source of time")
+    page.get_by_label("Publish at").fill("2027-02-03T09:15")
+    page.get_by_role("button", name="Reschedule").click()
+    expect(page.get_by_role("status")).to_contain_text("Rescheduled"); page.reload()
+    expect(page.get_by_label("Publish at")).to_have_value("2027-02-03T09:15"); ok("reschedule persists in EAT")
+    page.get_by_role("button", name="Pause").click()
+    expect(page.get_by_role("button", name="Resume")).to_be_visible()
+    page.get_by_role("button", name="Resume").click()
+    expect(page.get_by_role("button", name="Pause")).to_be_visible(); ok("pause and resume")
+    with page.expect_download() as dl:
+        page.get_by_role("button", name="Add to phone calendar").click()
+    ics = open(dl.value.path()).read()
+    assert "DTSTART:20270203T061500Z" in ics and ics.count("BEGIN:VALARM") == 2, ics
+    ok("phone calendar file has the right UTC time and two alarms")
+    nav("Publishing Centre")
+    page.get_by_role("tab", name="Scheduled (1)").click()
     with page.expect_download() as d:
         page.get_by_role("button", name="Download package").click()
     f = f"{OUT}/pkg.zip"; d.value.save_as(f); assert "linkedin-post.txt" in zipfile.ZipFile(f).namelist(); ok("platform package")
@@ -128,15 +151,10 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Mark as published").click()
     page.get_by_role("tab", name="Published (1)").click(); ok("manual publish record")
 
-    nav("Content Calendar")
-    expect(page.get_by_text("18:00 QGIS kwa Kiswahili")).to_be_visible()
-    page.get_by_label("Label").first.fill("Muhtasari wa Wiki")
-    page.get_by_role("button", name="Save", exact=True).first.click()
-    expect(page.get_by_role("status")).to_contain_text("Saved"); ok("calendar shows booking and schedule is editable")
     page.screenshot(path=f"{OUT}/calendar.png", full_page=True)
 
     nav("Analytics")
-    page.get_by_label("Post").select_option(index=1)
+    page.locator("form select").filter(has_text="Choose…").select_option(index=1)
     page.get_by_label("views").fill("120")
     page.get_by_role("button", name="Save figures").click()
     expect(page.get_by_text("(120 views on youtube)")).to_be_visible(); ok("analytics from recorded figures only")

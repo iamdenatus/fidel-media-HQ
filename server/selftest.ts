@@ -4,6 +4,7 @@ import { auditClaims } from '../shared/evidence';
 import { analyse, complete, geminiModel, writeContent } from './ai';
 import { gather, trends } from './research';
 import { speak } from './voice';
+import { publicChannel } from './youtube';
 import { findVisual } from './visuals';
 import { Env } from './env';
 
@@ -62,6 +63,15 @@ export async function selftest(env: Env & { SELFTEST: any }, now: number) {
       const scene = (await script())?.scenes[i];
       if (scene) await voice(`narration-${i}`, scene.narration, 'sw', 'gemini');
     }]),
+    ['research-tech', async () => {
+      const r = await gather('tech', 'Obsidian note taking app', env);
+      await save('research-tech', { publishers: r.sources.map((s) => s.publisher), failures: r.failures });
+    }],
+    ['youtube', async () => {
+      const c = await publicChannel('@NASAEarthObservatory').catch(() => publicChannel('UCLA_DiR1FfKNvjuUpBHmylQ'));
+      const byHandle = await publicChannel('@GoogleEarth').then((x) => ({ id: x.id, videos: x.videos.length })).catch((e) => ({ error: e.message }));
+      await save('youtube', { channel: c.channel, videos: c.videos.slice(0, 3), count: c.videos.length, byHandle });
+    }],
   ];
   const job = jobs[step];
   if (!job) return;

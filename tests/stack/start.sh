@@ -19,7 +19,7 @@ create table auth.users(id uuid primary key, email text);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claims', true)::json->>'sub','')::uuid $$;
 grant usage on schema auth to authenticated, anon;
 SQL
-$P -d fmhq -f supabase/migrations/0001_init.sql
+$P -d fmhq -f supabase/migrations/0001_init.sql -f supabase/migrations/0003_scheduling.sql
 cat > /tmp/fmhq-pgrst.conf <<CONF
 db-uri = "postgres://postgres@/fmhq?host=/tmp&port=5439"
 db-schemas = "public"

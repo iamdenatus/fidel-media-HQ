@@ -19,7 +19,7 @@ export default function Publishing() {
   if (!data) return <Loading />;
   const rows = data.content.filter(c => c.status === tab);
   return (
-    <Page title="Publishing Centre" intro="Nothing goes out without your approval and your click. Scheduled dates are your plan; this app does not post on a timer.">
+    <Page title="Publishing Centre" intro="Nothing goes out without your approval. Scheduled items send reminders; only LinkedIn can post by itself, and only when you switch that on in the Calendar.">
       <div role="tablist" className="flex flex-wrap gap-1">{TABS.map(([k, label]) => (
         <Button key={k} role="tab" aria-selected={tab === k} variant={tab === k ? 'primary' : 'quiet'} onClick={() => setTab(k)}>{label} ({data.content.filter(c => c.status === k).length})</Button>))}</div>
       {!rows.length ? <Empty>Nothing here.</Empty> : rows.map(c => <Item key={c.id} c={c} pubs={data.pubs.filter(p => p.content_id === c.id)} reload={reload} />)}
@@ -58,7 +58,13 @@ function Item({ c, pubs, reload }: { c: any; pubs: any[]; reload: () => Promise<
         {c.status === 'pending' && <><Button disabled={!!busy || c.quality?.blockers?.length > 0} onClick={() => act('a', () => update({ status: 'approved' }))}>Approve</Button><Button variant="quiet" onClick={() => act('r', () => update({ status: 'draft' }))}>Return to draft</Button></>}
         {ready && <>
           <Field label="Planned time (EAT)"><input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} /></Field>
-          <Button variant="quiet" disabled={!when || !!busy} onClick={() => act('s', () => update({ status: 'scheduled', scheduled_at: eatToIso(when) }))}>Schedule</Button>
+          <Button variant="quiet" disabled={!when || !!busy} onClick={() => act('s', async () => {
+            const at = eatToIso(when);
+            const entry = { publish_at: at, state: 'planned', basis: 'manual', claimed_at: null, attempts: 0, last_error: null };
+            const found = await q<any[]>(supabase.from('schedule_items').select('id').eq('content_id', c.id).eq('platform', c.platform).in('state', ['planned', 'paused', 'failed']));
+            await q(found.length ? supabase.from('schedule_items').update(entry).eq('id', found[0].id) : supabase.from('schedule_items').insert({ ...entry, content_id: c.id, platform: c.platform }));
+            await update({ status: 'scheduled', scheduled_at: at });
+          })}>Schedule</Button>
           <Button variant="quiet" onClick={() => run('z', exportPackage)}>Download package</Button>
           <Button disabled={!!busy} onClick={() => { if (confirm('Post the LinkedIn text publicly now?')) act('li', () => api('publish/linkedin', { content_id: c.id }).catch(async e => { await reload(); throw e; })); }}>Post to LinkedIn</Button>
         </>}

@@ -47,3 +47,10 @@ Video Production > choose an item > **Produce video**. It saves narration audio 
 renders in the browser in real time (keep the tab in front), then checks the file for resolution, length,
 audible narration and sync. Export needs approval. The Script download lists image credits for the description.
 Kiswahili narration needs Azure or Gemini; without either, upload your own recording per scene.
+
+## Scheduling and reminders
+
+1. Run `supabase/migrations/0003_scheduling.sql`.
+2. Worker secrets: `CRON_SECRET` (random) and `VAPID_PRIVATE_JWK` (P-256 private key as JWK). Put the matching public key in `VAPID_PUBLIC_KEY` in wrangler.toml.
+3. Store only the hash in the database: `insert into private.worker_auth values (encode(sha256(convert_to('<CRON_SECRET>','utf8')),'hex'));`
+4. The cron trigger runs every minute. Turn notifications on per device in Content Calendar.

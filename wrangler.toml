@@ -12,6 +12,8 @@ binding = "ASSETS"
 binding = "AI"
 
 [vars]
+VAPID_PUBLIC_KEY = "BIa1Cv6LeJpOZRIpUPUexifzBD4_x0fj707HwPSkbv-AxHIr5I4YQGubiYomzoJrzi2wg4R7XepQ6Txf7Kzp1is"
+APP_URL = "https://fidel-media-hq.fideldenatus.workers.dev"
 SUPABASE_URL = "https://aulopnrdkbhlpuntxjja.supabase.co"
 
 # TEMPORARY self-test (remove afterwards)

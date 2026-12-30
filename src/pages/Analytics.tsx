@@ -38,6 +38,7 @@ export default function Analytics() {
       <Button disabled={!!busy} onClick={() => run('yt', async () => { const r = await api('metrics/youtube', {}); await reload(); return `Updated ${r.updated} YouTube item(s).`; })}>Refresh YouTube figures</Button>}>
       {feedback}
       <p className="text-sm">{data.content.length} items produced, {data.content.filter(c => c.status === 'published').length} published.</p>
+      <PublicChannel />
       {table('Performance by agent', AGENT_IDS.map(a => [AGENTS[a].name, data.pubs.filter(p => p.agent === a)]))}
       {table('Performance by platform', ['youtube', 'instagram', 'linkedin'].map(x => [x, data.pubs.filter(p => p.platform === x)]))}
       <div className="grid md:grid-cols-2 gap-4">
@@ -62,5 +63,27 @@ export default function Analytics() {
         </Card>
       </div>
     </Page>
+  );
+}
+
+/** Other channels' public figures, read from YouTube's RSS feed (latest 15 uploads). */
+function PublicChannel() {
+  const [name, setName] = useState('');
+  const [data, setData] = useState<any>();
+  const { busy, run, feedback } = useAction();
+  return (
+    <Card title="Research a YouTube channel">
+      <form className="flex flex-wrap gap-2 items-end" onSubmit={e => { e.preventDefault(); run('c', async () => setData(await api('youtube/public', { channel: name }))); }}>
+        <div className="flex-1 min-w-48"><Field label="@handle, channel link or channel ID"><input required value={name} onChange={e => setName(e.target.value)} placeholder="@channelname" /></Field></div>
+        <Button type="submit" disabled={!!busy}>Look up</Button>
+      </form>
+      {feedback}
+      {data && <>
+        <p className="text-sm mt-3"><strong>{data.channel}</strong>: latest {data.videos.length} uploads</p>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted"><th>Video</th><th>Published</th><th>Views</th><th>Likes</th><th>Views a day*</th><th>Likes per 100 views*</th></tr></thead>
+          <tbody>{[...data.videos].sort((a, b) => (b.viewsPerDay ?? 0) - (a.viewsPerDay ?? 0)).map(v => <tr key={v.id} className="border-t border-line"><td className="py-1"><a className="underline" href={v.url} target="_blank" rel="noreferrer">{v.title}</a></td><td>{v.published.slice(0, 10)}</td><td>{v.views ?? '-'}</td><td>{v.likes ?? '-'}</td><td>{v.viewsPerDay ?? '-'}</td><td>{v.likeRate ?? '-'}</td></tr>)}</tbody></table></div>
+        <p className="text-xs text-muted mt-2">* Calculated by this app from the public figures. Comments, subscribers and duration are not in this source. Watch time, retention, click rate and revenue are private to each channel.</p>
+      </>}
+    </Card>
   );
 }
