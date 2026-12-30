@@ -58,6 +58,7 @@ with sync_playwright() as p:
     page.get_by_label("Scene 1 chart").fill("Tabaka: 3, Ramani: 1")
     page.get_by_label("Title", exact=True).fill("QGIS kwa Kiswahili")
     page.get_by_label("Caption").fill("Fahamu QGIS.")
+    page.get_by_label("What the audience will learn or solve").fill("Jinsi ya kutumia QGIS kutengeneza ramani")
     page.get_by_role("textbox", name="LinkedIn post").fill(SW)
     page.get_by_label("Thumbnail headline").fill("QGIS ni nini?")
     slides = page.get_by_label("Slide 1 text")

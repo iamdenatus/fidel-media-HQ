@@ -1,3 +1,22 @@
+# Test report, 31 December 2026: application investigations
+
+## Passed
+- Type check, build, 27 unit tests, 30 browser checks, 9 security checks.
+- Obsidian 1.16.2 (real Linux build, throwaway vault): 10 features tested, 14 settings sections seen. 2 features documented only, Sync and Publish not opened.
+- Web mode against a local test page: purchase button, password field, delete control and POST were refused or blocked.
+- Obsidian bundle imported through the dashboard (local test stack), script written by hand, quality check 92/100, approved, rendered and exported: 62 s, 1080x1920, with audio.
+
+## Not tested
+- The GitHub Actions workflow has not been run.
+- Migration 0004 and import against the real Supabase project.
+- The script writer using investigation evidence with a real AI model.
+- Voice in that render was an offline espeak stand-in, not the channel voice.
+
+## Known limit
+- Widescreen app recordings are hard to read in vertical (9:16) video. Use the 16:9 YouTube format for demonstrations.
+
+---
+
 # Test report, 25 December 2026
 
 ## Passed

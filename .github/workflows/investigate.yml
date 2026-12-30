@@ -1,0 +1,40 @@
+# Manual application investigation. This repository is public, so the evidence artifact can be
+# downloaded by other signed-in GitHub users: investigate only public apps, without any account.
+name: Investigate application
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: Plan name in runner/plans (without .json)
+        required: true
+        default: obsidian
+permissions:
+  contents: read
+jobs:
+  investigate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAN: ${{ inputs.plan }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y xvfb ffmpeg && npx playwright-core install --with-deps chromium
+      - name: Run
+        run: |
+          [[ "$PLAN" =~ ^[a-z0-9-]+$ ]] || { echo "Bad plan name"; exit 1; }
+          FILE="runner/plans/$PLAN.json"
+          APP=()
+          URL=$(node -p "require('./$FILE').download || ''")
+          if [ -n "$URL" ]; then
+            [[ "$URL" == https://github.com/* ]] || { echo "Only GitHub release downloads are allowed"; exit 1; }
+            mkdir -p "$RUNNER_TEMP/app"
+            curl -fsSL "$URL" | tar xz -C "$RUNNER_TEMP/app" --strip-components=1
+            APP=(--app "$RUNNER_TEMP/app/$PLAN")
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          xvfb-run -a -s "-screen 0 1440x900x24" node runner/investigate.mjs "$FILE" "${APP[@]}" --out evidence.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: evidence, path: evidence.zip, retention-days: 7 }

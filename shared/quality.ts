@@ -24,6 +24,8 @@ const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 export function checkQuality(input: {
   agent: AgentId; format: FormatId; language: 'sw' | 'en'; title: string; data: ContentData;
   claims: Claim[]; sources: Source[]; others: string[];
+  /** Media ids of recordings and screenshots from tests that passed. */
+  testedMedia?: Set<string>;
 }): Quality {
   const { agent, format, language, data, claims, sources, others, title } = input;
   const body = allText(data);
@@ -34,8 +36,15 @@ export function checkQuality(input: {
 
   if (words(spoken).length < 20) blockers.push('The main text for this format is missing or very short.');
   if (/\[[^\]]{3,}\]/.test(body)) blockers.push('There are unfilled [placeholders].');
-  const tested = /\b(nimejaribu|tumejaribu|nilijaribu|tulijaribu|i tested|we tested|i tried|we tried)\b/i.test(body);
-  if (tested && !data.handsOnTested) blockers.push('The text says the product was tested, but "tested hands-on" is not ticked.');
+  const tested = /\b(nimejaribu|tumejaribu|nilijaribu|tulijaribu|tulipojaribu|katika majaribio yetu|i tested|we tested|i tried|we tried|in our test)/i;
+  const proof = input.testedMedia ?? new Set<string>();
+  if (!data.handsOnTested) {
+    if (tested.test(body) && !proof.size) blockers.push('The text says the product was tested, but there is no passed test and "tested hands-on" is not ticked.');
+    else data.scenes.forEach((x, i) => {
+      if (tested.test(x.narration) && !(x.assetId && proof.has(x.assetId))) blockers.push(`Scene ${i + 1} says something was tested but does not show the evidence of a passed test.`);
+    });
+  }
+  if (words(data.value ?? '').length < 5) blockers.push('State what the audience will learn or solve (at least five words).');
 
   // Accuracy: numbers must be traceable.
   const evidenceNums = new Set(sources.flatMap(s => numbersIn(s.title + ' ' + s.excerpt)));

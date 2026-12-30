@@ -1,0 +1,531 @@
+{
+ "product": "Obsidian",
+ "developer": "Dynalist Inc. (Obsidian)",
+ "appVersion": "1.16.2",
+ "mode": "electron",
+ "environment": "Linux desktop build from the official GitHub release, virtual display, throwaway vault, no account",
+ "download": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian-1.16.2.tar.gz",
+ "officialSources": [
+  {
+   "title": "Obsidian changelog, desktop 1.16.2",
+   "url": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/"
+  },
+  {
+   "title": "Obsidian releases",
+   "url": "https://github.com/obsidianmd/obsidian-releases"
+  }
+ ],
+ "setup": {
+  "settleMs": 5000,
+  "files": {
+   "vault/Ramani.md": "# Dar es Salaam\n\nMaelezo ya [[Msimbazi]]. #gis\n",
+   "vault/Msimbazi.md": "# Msimbazi\n\nBonde la mto. #maji\n",
+   "vault/Safari.md": "# Safari\n\nTutakutana café.\n",
+   "vault/Templates/Mkutano.md": "## Ajenda ya mkutano\n\n- \n"
+  },
+  "profileFiles": {
+   "obsidian.json": {
+    "vaults": {
+     "fmhq": {
+      "path": "{{sandbox}}/vault",
+      "ts": 1,
+      "open": true
+     }
+    }
+   }
+  }
+ },
+ "tests": [
+  {
+   "id": "T1",
+   "feature": "Create a note and link it with [[ ]]",
+   "claim": "In Obsidian 1.16.2, a note created from the quick switcher is saved as a plain Markdown file, and a [[link]] typed in it stays as text in that file.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+o"
+    },
+    {
+     "do": "type",
+     "value": "Kigogo"
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 800
+    },
+    {
+     "do": "type",
+     "value": "Uchambuzi wa mafuriko, angalia [[Msimbazi"
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "shot"
+    },
+    {
+     "do": "expectFile",
+     "path": "vault/Kigogo.md",
+     "contains": "[[Msimbazi]]"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T2",
+   "feature": "Default template for new notes (new in 1.16.2)",
+   "claim": "In Obsidian 1.16.2, after choosing a default template in Settings, Files and links, a blank new note starts with the template's contents.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+,"
+    },
+    {
+     "do": "window"
+    },
+    {
+     "do": "click",
+     "selector": ".vertical-tab-nav-item",
+     "hasText": "Files and links"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".setting-item-name",
+     "hasText": "Default template for new notes"
+    },
+    {
+     "do": "click",
+     "selector": ".setting-item:has(.setting-item-name:text-is('Default template for new notes')) .combobox-button"
+    },
+    {
+     "do": "type",
+     "value": "Templates/Mkutano"
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "shot"
+    },
+    {
+     "do": "closeWindows"
+    },
+    {
+     "do": "press",
+     "key": "Escape"
+    },
+    {
+     "do": "press",
+     "key": "Control+n"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "shot"
+    },
+    {
+     "do": "expectFile",
+     "path": "vault/Untitled.md",
+     "contains": "Ajenda ya mkutano"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T3",
+   "feature": "Date and time format settings (new in 1.16.2)",
+   "claim": "In the English interface of Obsidian 1.16.2, Settings, General shows Date format, First day of week and 24-hour time. The Digits option listed in the changelog was not shown.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+,"
+    },
+    {
+     "do": "window"
+    },
+    {
+     "do": "click",
+     "selector": ".vertical-tab-nav-item",
+     "hasText": "General"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".setting-item-name",
+     "hasText": "Date format"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".setting-item-name",
+     "hasText": "First day of week"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".setting-item-name",
+     "hasText": "24-hour time"
+    },
+    {
+     "do": "expectHidden",
+     "selector": ".setting-item-name",
+     "hasText": "Digits"
+    },
+    {
+     "do": "scrollTo",
+     "selector": ".setting-item-name",
+     "hasText": "24-hour time"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T4",
+   "feature": "Graph view of linked notes",
+   "claim": "Obsidian has a graph view that draws the notes and the links between them.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+p"
+    },
+    {
+     "do": "type",
+     "value": "Graph view: Open graph view"
+    },
+    {
+     "do": "wait",
+     "ms": 500
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".workspace-leaf-content[data-type='graph'] canvas"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T5",
+   "feature": "Backlinks show which notes point here",
+   "claim": "Opening a note, Obsidian's Backlinks panel lists the other notes that link to it.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+o"
+    },
+    {
+     "do": "type",
+     "value": "Msimbazi"
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "press",
+     "key": "Control+p"
+    },
+    {
+     "do": "type",
+     "value": "Show backlinks"
+    },
+    {
+     "do": "wait",
+     "ms": 500
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".backlink-pane .tree-item-inner",
+     "hasText": "Ramani"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T6",
+   "feature": "Rename or move a tag from the Tags view (new in 1.16.2)",
+   "claim": "In Obsidian 1.16.2, right-clicking a tag in the Tags view offers Rename and Move to.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+p"
+    },
+    {
+     "do": "type",
+     "value": "Show tags"
+    },
+    {
+     "do": "wait",
+     "ms": 500
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "click",
+     "selector": ".tag-pane-tag",
+     "hasText": "gis",
+     "button": "right"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".menu-item-title",
+     "hasText": "Rename"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".menu-item-title",
+     "hasText": "Move to"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T7",
+   "feature": "Merge several notes at once (new in 1.16.2)",
+   "claim": "In Obsidian 1.16.2, selecting two notes and right-clicking shows a command to merge them. The merge itself was not run.",
+   "steps": [
+    {
+     "do": "click",
+     "selector": ".nav-file-title-content:text-is('Msimbazi')",
+     "modifiers": [
+      "Alt"
+     ]
+    },
+    {
+     "do": "click",
+     "selector": ".nav-file-title-content:text-is('Ramani')",
+     "modifiers": [
+      "Alt"
+     ]
+    },
+    {
+     "do": "click",
+     "selector": ".nav-file-title-content:text-is('Ramani')",
+     "button": "right"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".menu-item-title",
+     "hasText": "Merge 2 notes"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T8",
+   "feature": "Bases turn notes into a table",
+   "claim": "Obsidian can create a Base, a table view over notes, saved as a .base file.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+p"
+    },
+    {
+     "do": "type",
+     "value": "Create new base"
+    },
+    {
+     "do": "wait",
+     "ms": 500
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "shot"
+    },
+    {
+     "do": "expectFile",
+     "path": "vault/Untitled.base"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T9",
+   "feature": "Canvas board",
+   "claim": "Obsidian can create a Canvas board, saved as a .canvas file.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+p"
+    },
+    {
+     "do": "type",
+     "value": "Create new canvas"
+    },
+    {
+     "do": "wait",
+     "ms": 500
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "wait",
+     "ms": 1500
+    },
+    {
+     "do": "shot"
+    },
+    {
+     "do": "expectFile",
+     "path": "vault/Untitled.canvas"
+    }
+   ],
+   "note": ""
+  },
+  {
+   "id": "T10",
+   "feature": "Find ignores accents (changed in 1.16.2)",
+   "claim": "In Obsidian 1.16.2, searching inside a note for 'cafe' also finds 'café'.",
+   "steps": [
+    {
+     "do": "press",
+     "key": "Control+o"
+    },
+    {
+     "do": "type",
+     "value": "Safari"
+    },
+    {
+     "do": "press",
+     "key": "Enter"
+    },
+    {
+     "do": "press",
+     "key": "Control+f"
+    },
+    {
+     "do": "type",
+     "value": "cafe"
+    },
+    {
+     "do": "expectVisible",
+     "selector": ".document-search-count",
+     "hasText": "/ 1"
+    },
+    {
+     "do": "shot"
+    }
+   ],
+   "note": ""
+  }
+ ],
+ "explore": [
+  {
+   "name": "Settings",
+   "open": [
+    {
+     "do": "press",
+     "key": "Control+,"
+    },
+    {
+     "do": "window"
+    }
+   ],
+   "items": ".vertical-tab-nav-item",
+   "read": ".setting-item-name",
+   "max": 14
+  }
+ ],
+ "documented": [
+  {
+   "feature": "Copy settings when creating a vault",
+   "claim": "Obsidian says that from 1.16.2 a new desktop vault can copy settings, plugins, themes, snippets and hotkeys from another vault.",
+   "source": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/"
+  },
+  {
+   "feature": "Faster startup",
+   "claim": "Obsidian says 1.16.2 has faster startup, indexing and tab opening. Speed was not measured.",
+   "source": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/"
+  }
+ ],
+ "unverified": [
+  {
+   "feature": "Sync and Publish",
+   "claim": "Sync and Publish need an account and were not opened."
+  }
+ ],
+ "strengths": [
+  {
+   "text": "Notes are ordinary Markdown files in a folder you choose.",
+   "basis": "tested",
+   "testId": "T1"
+  },
+  {
+   "text": "The features tested here worked without any account.",
+   "basis": "opinion"
+  }
+ ],
+ "limitations": [
+  {
+   "text": "The Digits setting named in the 1.16.2 changelog did not appear in the English interface.",
+   "basis": "tested",
+   "testId": "T3"
+  },
+  {
+   "text": "Sync and Publish require an account and were not tested.",
+   "basis": "documented",
+   "source": "https://obsidian.md/changelog/2026-12-22-desktop-v1.16.2/"
+  },
+  {
+   "text": "A new user sees many settings sections and may find the start heavy.",
+   "basis": "opinion"
+  }
+ ],
+ "improvements": [
+  "A short Kiswahili guided start for first-time users."
+ ],
+ "competitors": [
+  "Notion",
+  "Logseq"
+ ]
+}

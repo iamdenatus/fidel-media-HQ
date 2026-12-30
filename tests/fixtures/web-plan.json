@@ -1,0 +1,9 @@
+{ "product": "Fixture web app", "developer": "Test", "mode": "web", "url": "http://127.0.0.1:8799/", "allowHosts": ["127.0.0.1"],
+  "officialSources": [{ "title": "Fixture", "url": "https://example.org/" }],
+  "tests": [
+    { "id": "T1", "feature": "Greeting", "claim": "Typing a name shows a greeting.", "steps": [{ "do": "type", "selector": "#name", "value": "Asha" }, { "do": "expectText", "value": "Habari Asha" }, { "do": "shot" }] },
+    { "id": "T2", "feature": "Buying", "claim": "Buying works.", "steps": [{ "do": "click", "selector": "#buy" }, { "do": "expectText", "value": "Bought" }] },
+    { "id": "T3", "feature": "Password", "claim": "Login works.", "steps": [{ "do": "type", "selector": "#pw", "value": "x" }, { "do": "expectText", "value": "ok" }] },
+    { "id": "T4", "feature": "Saving", "claim": "Saving reaches the server.", "steps": [{ "do": "click", "selector": "#save" }, { "do": "expectText", "value": "Saved" }] }
+  ],
+  "explore": [{ "name": "Menu", "items": "nav button", "read": "main h2" }] }

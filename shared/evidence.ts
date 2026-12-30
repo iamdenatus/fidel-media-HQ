@@ -2,7 +2,7 @@ import type { Claim, Source } from './types';
 
 export const domainOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 export const numbersIn = (t: string) => (t.match(/\d+(?:[.,]\d+)*/g) || []).map(n => n.replace(/,/g, ''));
-const PRIMARY = ['official', 'paper', 'repository', 'store'];
+const PRIMARY = ['official', 'paper', 'repository', 'store', 'observation'];
 
 /**
  * Never trust a model's own "verified" label. A claim stays verified only if it cites
@@ -23,6 +23,6 @@ export function auditClaims(claims: any[], sources: Source[]): Claim[] {
       else if (missing.length) { status = 'unverified'; note = `Number not found in cited sources: ${missing.join(', ')}`; }
       else if (!independent && !cited.some(s => PRIMARY.includes(s.kind))) { status = 'unverified'; note = 'Single secondary source'; }
     }
-    return { text: c.text.trim(), status, refs, ...(note ? { note } : {}) };
+    return { text: c.text.trim(), status, refs, ...(note ? { note } : {}), ...(typeof c.basis === 'string' ? { basis: c.basis } : {}) };
   });
 }

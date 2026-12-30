@@ -281,6 +281,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           summary: research.summary,
           claims: auditClaims(research.claims, sources),
           sources,
+          investigation: research.investigation,
         });
         const [row] = await d.insert('content', {
           agent,

@@ -1,3 +1,5 @@
+import { readInvestigation, toResearch } from '../shared/investigation';
+import { blockedLabel, requestAllowed, testStatus } from '../runner/safety.mjs';
 import { parseFeed } from '../server/youtube';
 import { measuredSlots, plan, toIcs, type Platform } from '../shared/planner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +37,7 @@ describe('quality gate', () => {
   it('blocks untrue testing claims unless confirmed', () => {
     const data = { ...emptyData(), scenes: [{ heading: 'a', visual: '', narration: 'Nimejaribu programu hii kwa wiki nzima na ninaweza kusema ni nzuri sana kwa wanafunzi na walimu wa Tanzania leo na kesho pia kwa kazi.' }] };
     expect(checkQuality({ ...base, data }).blockers.join()).toMatch(/tested/);
-    expect(checkQuality({ ...base, data: { ...data, handsOnTested: true } }).blockers).toEqual([]);
+    expect(checkQuality({ ...base, data: { ...data, handsOnTested: true, value: 'Kujua kama programu hii inakufaa' } }).blockers).toEqual([]);
   });
 });
 
@@ -77,7 +79,7 @@ describe('AI and voice adapters (mocked providers)', () => {
     gemini({ summary: 's', claims: [{ text: 'QGIS is free', status: 'verified', refs: ['S1'] }, { text: 'It has 5 million users', status: 'verified', refs: ['S1'] }], gaps: [], ideas: [{ title: 't', series: 'invented' }] });
     const a = await analyse(env, 'spatial', 'QGIS', sources);
     expect(a.claims.map(c => c.status)).toEqual(['verified', 'unverified']);
-    expect(a.ideas[0].series).toBe('Spatial Tech Explained');
+    expect(a.ideas[0].series).toBe('Geospatial Intelligence');
   });
   it('never lets the model claim hands-on testing', async () => {
     gemini({ scenes: [{ heading: 'h', narration: 'n' }], handsOnTested: true });
@@ -185,5 +187,36 @@ describe('pictures show the right subject', () => {
     expect(rightSubject('RustGIS', 'Geoportal_Server_LiveDVD_Screenshot.png Esri')).toBe(false);
     expect(rightSubject('', 'Geoportal_Server_LiveDVD_Screenshot.png')).toBe(false);
     expect(rightSubject('Sentinel-2', 'Sentinel 2 image of a delta')).toBe(true);
+  });
+});
+
+describe('application investigation', () => {
+  const raw = (over: object) => ({ version: 1, product: 'Demo', developer: 'D', appVersion: '1', researchDate: '2026-12-31', access: 'accessed',
+    officialSources: [{ title: 'Docs', url: 'https://example.org/docs' }], findings: [over], limitations: [{ text: 'x', basis: 'tested', testId: 'T1' }] });
+  const passed = { id: 'T1', feature: 'Notes', status: 'tested', claim: 'A note is saved.', screenshots: ['shots/a.jpg'], steps: ['expectFile a'] };
+  const files = new Set(['shots/a.jpg']);
+  it('keeps "tested" only with a check and a picture', () => {
+    expect(readInvestigation(raw(passed), files).findings[0].status).toBe('tested');
+    expect(readInvestigation(raw(passed), new Set()).findings[0].status).toBe('unverified');
+    expect(readInvestigation(raw({ ...passed, steps: ['click x'] }), files).findings[0].status).toBe('unverified');
+    expect(readInvestigation({ ...raw(passed), access: 'blocked' }, files).findings[0].status).toBe('unverified');
+    expect(readInvestigation(raw({ ...passed, steps: [] }), files).limitations[0].basis).toBe('opinion');
+  });
+  it('becomes research whose claims survive the audit', () => {
+    const r = toResearch(readInvestigation(raw(passed), files));
+    expect(auditClaims(r.claims, r.sources)[0]).toMatchObject({ status: 'verified', basis: 'tested' });
+  });
+  it('blocks a "we tested" scene that does not show a passed test', () => {
+    const data = normalizeData({ value: 'Kujua jinsi ya kuandika notes haraka', scenes: [{ heading: 'h', narration: 'Katika majaribio yetu, note ilihifadhiwa vizuri kwenye faili.', visual: 'v', assetId: 'other' }] });
+    const run = (assetId: string) => checkQuality({ agent: 'tech', format: 'short', language: 'sw', title: 't', claims: [], sources: [], others: [], testedMedia: new Set(['m1']), data: { ...data, scenes: [{ ...data.scenes[0], assetId }] } }).blockers.join(' ');
+    expect(run('other')).toContain('does not show the evidence');
+    expect(run('m1')).not.toContain('tested');
+  });
+  it('refuses risky actions and writes', () => {
+    for (const label of ['Purchase', 'Send money', 'Lipa sasa', 'Delete file', 'Log in', 'Check for updates']) expect(blockedLabel(label)).toBe(true);
+    for (const label of ['General', 'Files and links', 'Rename', 'Payroll settings']) expect(blockedLabel(label)).toBe(false);
+    expect(requestAllowed({ url: 'https://a.example/x', method: 'POST', isNavigation: false }, ['a.example'])).toBe(false);
+    expect(requestAllowed({ url: 'https://evil.example/', method: 'GET', isNavigation: true }, ['a.example'])).toBe(false);
+    expect(testStatus({ steps: [{ do: 'click' }], failed: '', screenshots: 1 })).toBe('unverified');
   });
 });

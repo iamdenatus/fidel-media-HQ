@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, q, supabase, useLoad } from '../lib';
 import { AGENTS, AGENT_IDS, FORMATS, type AgentId, type FormatId } from '../../shared/agents';
+import { importInvestigation } from '../investigation';
+import type { Investigation } from '../../shared/investigation';
 import { AgentTag, Badge, Button, Card, Empty, Field, Page, Problem, useAction } from '../ui';
 
 export default function Research() {
@@ -11,6 +13,7 @@ export default function Research() {
   const [url, setUrl] = useState('');
   const [open, setOpen] = useState('');
   const [failures, setFailures] = useState<string[]>([]);
+  const [step, setStep] = useState('');
   const { busy, run, feedback } = useAction();
   const { data, error, reload } = useLoad(() => q<any[]>(supabase.from('research').select('*').eq('agent', agent).order('created_at', { ascending: false }).limit(50)), [agent]);
   const current = data?.find(r => r.id === open) ?? data?.[0];
@@ -30,6 +33,18 @@ export default function Research() {
           <Field label="Official website (optional)"><input type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" /></Field>
           <Button type="submit" disabled={!!busy}>{busy === 'r' ? 'Researching…' : 'Research'}</Button>
         </form>
+      </Card>
+      <Card title="Import an application investigation">
+        <p className="text-sm text-muted mb-2">Choose the .zip the investigation runner produced. It is saved under the agent selected above.</p>
+        <input type="file" accept=".zip,application/zip" aria-label="Investigation bundle" disabled={!!busy} onChange={e => {
+          const file = e.target.files?.[0]; e.target.value = '';
+          if (file) run('i', async () => {
+            const r = await importInvestigation(agent, file, setStep);
+            setStep(''); await reload(); setOpen(r.id);
+            return `Imported ${r.inv.product}: ${r.inv.findings.filter(f => f.status === 'tested').length} features tested.`;
+          });
+        }} />
+        {busy === 'i' && <p className="text-sm mt-2">{step}</p>}
       </Card>
       {feedback}
       <Problem error={error} />
@@ -67,6 +82,7 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
           <li key={i} className="text-sm"><Badge tone={tone(c.status)}>{c.status}</Badge> {c.text} <span className="text-muted">{c.refs.join(', ')}{c.note ? `. ${c.note}` : ''}</span></li>))}</ul></>}
         {record.gaps.length > 0 && <><h3 className="mt-4 mb-1">Research gaps</h3><ul className="list-disc pl-5 text-sm">{record.gaps.map((g: string) => <li key={g}>{g}</li>)}</ul></>}
       </Card>
+      {record.investigation && <Evidence inv={record.investigation} />}
       <Card title="Create content from this research">
         <div className="grid sm:grid-cols-4 gap-3 items-end">
           <Field label="Format"><select value={format} onChange={e => setFormat(e.target.value as FormatId)}>{Object.entries(FORMATS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</select></Field>
@@ -89,5 +105,17 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
             <p className="text-xs text-muted">{s.publisher}. {s.excerpt?.slice(0, 220)}</p></li>))}</ul>
       </Card>
     </div>
+  );
+}
+
+function Evidence({ inv }: { inv: Investigation }) {
+  return (
+    <Card title={`Investigation evidence, ${inv.researchDate}`}>
+      <p className="text-xs text-muted mb-2">{inv.environment}</p>
+      <ul className="divide-y divide-line max-h-96 overflow-auto">{inv.findings.map(f => (
+        <li key={f.id} className="py-1.5 text-sm"><Badge tone={f.status === 'tested' ? 'good' : f.status === 'unverified' ? 'bad' : 'warn'}>{f.status}</Badge> {f.feature}
+          {f.note && <span className="block text-xs text-muted">{f.note}</span>}</li>))}</ul>
+      <p className="text-xs text-muted mt-2">Open the screenshots in Video Production and check them before approving. A passed test is only as good as what it checked.</p>
+    </Card>
   );
 }

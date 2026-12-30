@@ -1,5 +1,5 @@
 export type ClaimStatus = 'verified' | 'opinion' | 'unverified';
-export interface Claim { text: string; status: ClaimStatus; refs: string[]; note?: string }
+export interface Claim { text: string; status: ClaimStatus; refs: string[]; note?: string; basis?: string }
 export interface Source { ref: string; title: string; url: string; publisher: string; kind: string; excerpt: string }
 export interface Scene { heading: string; narration: string; visual: string; assetId?: string; chart?: string; silent?: boolean }
 export interface ContentData {
@@ -11,6 +11,8 @@ export interface ContentData {
   carousel: { title: string; body: string }[];
   thumbnail: { headline: string; concept: string };
   handsOnTested?: boolean;
+  /** What the audience gains. Content without an answer is rejected. */
+  value?: string;
 }
 export const emptyData = (): ContentData => ({
   scenes: [], titles: [], caption: '', hashtags: [], linkedin: '', carousel: [], thumbnail: { headline: '', concept: '' },
@@ -29,5 +31,6 @@ export function normalizeData(raw: any): ContentData {
     carousel: a(raw?.carousel).map(x => ({ title: s(x?.title), body: s(x?.body) })),
     thumbnail: { headline: s(raw?.thumbnail?.headline), concept: s(raw?.thumbnail?.concept) },
     handsOnTested: raw?.handsOnTested === true,
+    value: s(raw?.value),
   };
 }

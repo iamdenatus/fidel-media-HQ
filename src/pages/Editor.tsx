@@ -5,6 +5,7 @@ import { FORMATS, type FormatId } from '../../shared/agents';
 import { normalizeData, type ContentData, type Scene } from '../../shared/types';
 import { checkQuality, spokenText, type Quality } from '../../shared/quality';
 import { auditClaims } from '../../shared/evidence';
+import { testedMedia } from '../../shared/investigation';
 import { AgentTag, Badge, Button, Card, Field, Loading, Page, Problem, useAction } from '../ui';
 
 export async function loadContent(id: string) {
@@ -35,7 +36,7 @@ function Form({ content, research, sources, corrections, others, reload }: Await
   const dirty = title !== content.title || format !== content.format || JSON.stringify(d) !== JSON.stringify(content.data);
   const quality: Quality = checkQuality({
     agent: content.agent, format, language: content.language, title, data: d, sources,
-    claims: research ? auditClaims(research.claims, sources) : [], others,
+    claims: research ? auditClaims(research.claims, sources) : [], others, testedMedia: testedMedia(research?.investigation),
   });
   const set = (patch: Partial<ContentData>) => setD({ ...d, ...patch });
   const scene = (i: number, patch: Partial<Scene>) => set({ scenes: d.scenes.map((s, k) => (k === i ? { ...s, ...patch } : s)) });
@@ -64,6 +65,9 @@ function Form({ content, research, sources, corrections, others, reload }: Await
               <Field label="Format"><select value={format} onChange={e => setFormat(e.target.value as FormatId)}>{Object.entries(FORMATS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</select></Field>
             </div>
             {d.titles.length > 1 && <div className="mt-2 flex flex-wrap gap-1">{d.titles.map(t => <Button key={t} variant="quiet" onClick={() => setTitle(t)}>{t}</Button>)}</div>}
+          </Card>
+          <Card title="Why this is worth making">
+            <Field label="What the audience will learn or solve"><input value={d.value ?? ''} onChange={e => set({ value: e.target.value })} /></Field>
           </Card>
           <Card title="Script and scene plan">
             {d.scenes.map((s, i) => (
