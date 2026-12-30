@@ -10,7 +10,7 @@ import { assertPublicUrl } from '../server/research';
 import { youtubeId } from '../server/social';
 import { analyse, parseJson, template, writeContent } from '../server/ai';
 import { speak, voiceOrder, wavFromPcm } from '../server/voice';
-import { commons, findVisual, relevant } from '../server/visuals';
+import { commons, findVisual, relevant, rightSubject } from '../server/visuals';
 import { rms, SILENCE, splitText } from '../shared/speech';
 
 const src = (ref: string, url: string, kind: string, excerpt: string): Source => ({ ref, url, kind, excerpt, title: 't', publisher: 'p' });
@@ -176,5 +176,14 @@ describe('public YouTube feed', () => {
     const out = parseFeed(xml, Date.parse('2026-12-30T00:00:00Z'));
     expect(out.channel).toBe('Chan');
     expect(out.videos[0]).toMatchObject({ title: 'A & B', views: 1000, likes: 50, viewsPerDay: 100, likeRate: 5 });
+  });
+});
+
+describe('pictures show the right subject', () => {
+  it('rejects another product or place', () => {
+    expect(rightSubject('Dodoma', 'Map of Meridian Hill subdivision, Washington')).toBe(false);
+    expect(rightSubject('RustGIS', 'Geoportal_Server_LiveDVD_Screenshot.png Esri')).toBe(false);
+    expect(rightSubject('', 'Geoportal_Server_LiveDVD_Screenshot.png')).toBe(false);
+    expect(rightSubject('Sentinel-2', 'Sentinel 2 image of a delta')).toBe(true);
   });
 });

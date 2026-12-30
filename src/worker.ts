@@ -1,12 +1,10 @@
 import { handle } from '../server/router';
-import { selftest } from '../server/selftest';
 import { tick } from '../server/tick';
 import type { Env } from '../server/env';
 
 export default {
   async scheduled(c: { scheduledTime: number }, env: any) {
     await tick(env, c.scheduledTime).catch(e => console.error('tick', e.message));
-    if (env.SELFTEST) await selftest(env, c.scheduledTime);
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
