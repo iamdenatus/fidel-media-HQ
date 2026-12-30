@@ -40,6 +40,7 @@ function SignIn() {
         <Button type="submit" disabled={!!busy} className="w-full">Sign in</Button>
       </form>
       <p className="text-xs text-muted">Accounts are created by the owner in Supabase. There is no public sign-up.</p>
+      <p className="text-xs"><a className="underline" href="/privacy-policy">Privacy Policy</a></p>
       {feedback}
     </main>
   );
