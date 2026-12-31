@@ -206,3 +206,16 @@ describe('holes found by live model runs', () => {
     expect(run('Kwa mujibu wa watengenezaji, linaanza haraka zaidi.')).toBe('');
   });
 });
+
+describe('ordinary sentences are not blocked', () => {
+  it('passes questions, imagined scenarios and everyday words', () => {
+    for (const n of ['Je, data zako ni salama?', 'Je, inahitaji malipo? Hatujathibitisha.', 'Fikiria unalipia kodi ya nyumba kila mwezi.',
+      'Tuseme unafuatilia bei na malipo ya wateja wako.', 'Kwa mfano, andika orodha ya simu za Android unazouza.', 'Fungua Windows za nyumba yako.',
+      'Kwenye Settings, chaguo hili ni muhimu kwa watu wa Tanzania.']) expect(problems(scene(n, { refs: ['F1'] })), n).toBe('');
+    expect(problems(scene('Katika onyesho la video, kurasa za web zilihifadhiwa.', { refs: ['F3'] }))).toBe('');
+  });
+  it('still blocks the same words said about the product', () => {
+    expect(problems(scene('Tuseme programu hii ni bure kabisa.', { refs: ['F1'] }))).toContain('price or payment');
+    expect(problems(scene('Obsidian inapatikana kwenye Android.', { refs: ['F1'] }))).toContain('device');
+  });
+});

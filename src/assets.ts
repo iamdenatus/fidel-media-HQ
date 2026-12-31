@@ -101,8 +101,12 @@ async function toWav(buffer: AudioBuffer) {
  * Fills every scene that has no narration audio. All generated scenes share one voice:
  * if the preferred provider fails part-way, the earlier generated scenes are redone with the fallback.
  */
+/** Audio that was generated but could not be stored. Saved on the next try, never generated twice. */
+const unsaved = new Map<string, { c: Item; key: string; tag: string; body: Blob }>();
+
 export async function generateVoices(c: Item, scenes: Scene[], have: (Voice | null)[], ac: AudioContext,
   onScene: (i: number, v: Voice) => void, onStep: (text: string) => void) {
+  for (const [id, x] of unsaved) if (x.c.id === c.id) { await save(x.c, x.key, x.tag, x.body, await list(x.c)); unsaved.delete(id); }
   const out = [...have];
   const used = () => out.filter(v => v && v.provider !== 'own recording') as Voice[];
   let pinned: string | undefined = used()[0]?.provider.split(':')[0];
@@ -128,8 +132,9 @@ export async function generateVoices(c: Item, scenes: Scene[], have: (Voice | nu
     // Show the recording before saving it, so a storage fault does not throw away audio already paid for.
     out[i] = { buffer: made.buffer, provider: made.provider, key };
     onScene(i, out[i]!);
-    try { await save(c, key, made.provider.replace(':', '_'), await toWav(made.buffer), await list(c)); }
-    catch (e: any) { throw new Error(`Scene ${i + 1} voice was made but could not be saved: ${e.message}. Do not reload the page; press the button again.`); }
+    const tag = made.provider.replace(':', '_'), body = await toWav(made.buffer);
+    try { await save(c, key, tag, body, await list(c)); }
+    catch (e: any) { unsaved.set(`${c.id}/${key}`, { c, key, tag, body }); throw new Error(`Scene ${i + 1} voice was made but could not be saved: ${e.message}. Do not reload the page; press the button again.`); }
   }
   return out;
 }

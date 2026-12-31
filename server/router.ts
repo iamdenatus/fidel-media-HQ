@@ -313,9 +313,14 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
         const claims = auditClaims(research.claims, sources);
         const data = normalizeData(c.data);
+        // The model takes a while. Write only if nobody saved or approved the item meanwhile.
+        const save = async (patch: object) => {
+          const rows = await d.patch(`content?id=eq.${c.id}&status=in.(draft,pending)&updated_at=eq.${encodeURIComponent(c.updated_at)}`, patch);
+          if (!rows.length) throw new HttpError(409, 'This item changed while it was being checked, so nothing was overwritten. Try again.');
+        };
         if (path === 'review') {
           const review = await reviewContent(env, { data, claims, investigation: research.investigation, language: c.language });
-          await d.patch(`content?id=eq.${c.id}`, { data: { ...data, grounded: true, review } });
+          await save({ data: { ...data, grounded: true, review } });
           const problems = problemsOf({ ...data, review }, evidenceItems(claims, research.investigation), research.investigation?.product ?? '');
           return json({ problems });
         }
@@ -326,7 +331,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           summary: research.summary, claims, sources, investigation: research.investigation, fix: { previous: data, problems },
         });
         if (!out.provider) throw new HttpError(409, 'No AI provider is configured for a rewrite');
-        await d.patch(`content?id=eq.${c.id}`, { title: (out.data.titles[0] || c.title).slice(0, 300), data: out.data, ai_provider: out.provider });
+        await save({ title: (out.data.titles[0] || c.title).slice(0, 300), data: out.data, ai_provider: out.provider });
         return json({ changed: true });
       }
       case 'tts': {

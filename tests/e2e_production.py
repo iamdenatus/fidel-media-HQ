@@ -67,6 +67,18 @@ with sync_playwright() as p:
     assert sql(f"select status || ' ' || (approved_by is not null) from content where id='{cid}'").startswith("approved t")
     assert sql("select count(*) from publications") == "0"
     print("PASS approved and exported, nothing published:", path)
+    # A failed picture must never knock approved or scheduled work back to draft.
+    aid = sql("""alter table content disable trigger content_approval;
+      insert into content(agent,format,language,platform,title,data,status,approved_at) values ('tech','short','sw','youtube','Approved without picture',
+      '{"scenes":[{"heading":"h","narration":"Habari za leo, karibu kwenye kipindi.","visual":"v"}]}','scheduled',now()) returning id;""").splitlines()[-1]
+    sql("alter table content enable trigger content_approval")
+    open(FLAG, "w").close()
+    page.goto(f"{BASE}/video/{aid}")
+    page.get_by_role("button", name="Generate visuals").click()
+    expect(page.get_by_role("alert")).to_contain_text("left as it is", timeout=120000)
+    os.remove(FLAG)
+    assert sql(f"select status from content where id='{aid}'") == "scheduled"
+    print("PASS scheduled item keeps its status when a picture fails")
     b.close()
 assert not errors, errors
 print("page errors: []")

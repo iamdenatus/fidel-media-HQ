@@ -123,6 +123,8 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
     const next = [...scenes];
     const used = media.filter(m => next.some(s => s.assetId === m.id)).map(m => m.name);
     const failed: string[] = [];
+    // Saving a change sends approved work back to draft, so a failure alone must never save anything there.
+    const frozen = !['draft', 'pending'].includes(content.status);
     let changed = false, spent = '';
     try {
       for (const [i, s] of next.entries()) {
@@ -135,10 +137,11 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
         } catch (e: any) {
           if (e instanceof ApiError && e.code === 'quota_daily') spent = e.message;
           failed.push(`Scene ${i + 1}: ${e.message}`);
-          next[i] = { ...s, card: true }; changed = true;
+          if (!frozen) { next[i] = { ...s, card: true }; changed = true; }
         }
       }
     } finally { if (changed) await saveScenes(next); }
+    if (frozen && failed.length) throw new Error(`${failed.join(' ')} This item is ${content.status}, so it was left as it is.`);
     setFallbacks(failed);
     return next;
   };

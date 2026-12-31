@@ -62,9 +62,9 @@ const CONCEPTS: { name: string; said: RegExp; support: RegExp }[] = [
   { name: 'speed or performance', said: /haraka zaidi|kasi zaidi|\bfaster\b|mara (mbili|tatu|kumi|\d+) zaidi|\d+x\b/i, support: /fast|speed|perform|haraka|kasi/i },
   { name: 'an endorsement', said: /imeidhinishwa|inapendekezwa rasmi|officially recommended|endorsed|certified/i, support: /endors|certif|officially recommended/i },
   { name: 'security or encryption', said: /encrypt|usimbaji|haiwezi kudukuliwa|salama (kabisa|100)|\b(ni|zipo) salama\b|milele|forever|faragha kamili|completely (private|secure)|is (safe|secure)/i, support: /encrypt|secur|privacy|private/i },
-  { name: 'a supported device or system', said: /\b(android|iphone|ipad|ios|windows|linux|macos)\b/i, support: /\b(android|iphone|ipad|ios|windows|linux|macos)\b/i },
+  { name: 'a supported device or system', said: /(inapatikana|inafanya kazi|kuitumia|pakua|available|works|runs|supports)[^.!?]*\b(android|iphone|ipad|ios|windows|linux|macos)\b|\b(android|iphone|ipad|ios|windows|linux|macos)\b[^.!?]*(inapatikana|inafanya kazi)/i, support: /\b(android|iphone|ipad|ios|windows|linux|macos)\b/i },
 ];
-const HEDGE = /haijathibitishwa|hatujathibitisha|hatukujaribu|hatujajaribu|inadaiwa|inasemekana|maonyesho|\bdemo\b|demonstration|video (ya|inayoonyesha)|kwa mujibu|wanasema|inasema|unconfirmed|we have not (tested|confirmed)|reportedly/i;
+const HEDGE = /haijathibitishwa|hatujathibitisha|hatukujaribu|hatujajaribu|inadaiwa|inasemekana|onyesho|\bdemo\b|demonstration|video (ya|inayoonyesha)|kwa mujibu|wanasema|inasema|unconfirmed|we have not (tested|confirmed)|reportedly/i;
 /** "We have not tested / confirmed X", in active or passive form. */
 const NOT_CHECKED = /\bha\w{0,7}(jaribu|jaribiwa|thibitisha|thibitishwa|pima|pimwa)\b|not (yet |been )*(tested|confirmed|measured)/i;
 /** "We have not confirmed WHETHER it needs payment" asserts nothing. */
@@ -72,6 +72,10 @@ const WHETHER = /(\bha\w{0,7}(thibitisha|thibitishwa|jaribu)\b|not (been )?(conf
 const ATTRIBUTED = /kwa mujibu|wanasema|inasema|wamesema|watengenezaji|according to|developer|\bsays\b/i;
 const SAID_TESTED = /\b(nimejaribu|tumejaribu|nilijaribu|tulijaribu|tulipojaribu|katika majaribio yetu|i tested|we tested|i tried|we tried|in our test)/i;
 const CAPABILITY = /\b(unaweza|inaweza|ina(ruhusu|kuwezesha|fanya|hifadhi|onyesha|toa|unganisha)|you can|lets you|it (has|can|saves|shows))\b/i;
+/** An invented scenario is allowed to mention money or devices, as long as it says nothing about the product. */
+const IMAGINED = /^\W*(tuseme|fikiria|kwa mfano|imagine|suppose|for example)\b/i;
+const ABOUT_PRODUCT = /\b(app|programu|software)\b|\b(inahitaji|inafanya|inaruhusu|inakuwezesha)\b/i;
+const NOT_A_MENU = ['tanzania', 'kiswahili', 'english', 'kiingereza', 'android', 'iphone', 'windows', 'linux', 'google', 'microsoft'];
 const sentences = (t: string) => t.split(/(?<=[.!?])\s+/).filter(Boolean);
 /** Names of screens, menus and buttons: quoted text, or capitalised English words in a sentence about settings. */
 function uiTerms(sentence: string, product: string): string[] {
@@ -79,7 +83,7 @@ function uiTerms(sentence: string, product: string): string[] {
   const quoted = [...sentence.matchAll(/["“'‘]([A-Z][^"”'’]{2,50})["”'’]/g)].map(m => m[1]);
   const rest = sentence.replace(/["“'‘][^"”'’]*["”'’]/g, ' ');
   const caps = [...rest.matchAll(/(?<=[\p{Ll},] )([A-Z][a-z]+(?: (?:and |notes|links|files|[A-Z][a-z]+))*)/gu)].map(m => m[1]);
-  const skip = new Set([product.toLowerCase(), 'settings', 'mipangilio', 'menu']);
+  const skip = new Set([product.toLowerCase(), 'settings', 'mipangilio', 'menu', ...NOT_A_MENU]);
   return [...quoted, ...caps].map(t => t.trim()).filter(t => !skip.has(t.toLowerCase()));
 }
 
@@ -93,7 +97,9 @@ export function checkGrounding(data: ContentData, items: Item[], product: string
     for (const s of sentences(text)) {
       const basis = support.filter(x => STRONG.includes(x.status) || (x.status === 'demonstration' && HEDGE.test(s)));
       const hay = corpus(basis);
-      if (WHETHER.test(s)) continue;
+      // Questions assert nothing.
+      if (WHETHER.test(s) || /\?\W*$/.test(s)) continue;
+      if (IMAGINED.test(s) && !ABOUT_PRODUCT.test(s) && !(product && s.toLowerCase().includes(product.toLowerCase()))) continue;
       for (const c of CONCEPTS) {
         if (!c.said.test(s)) continue;
         const backing = basis.filter(x => c.support.test(x.text.toLowerCase()));
@@ -117,12 +123,12 @@ export function checkGrounding(data: ContentData, items: Item[], product: string
     if (owner && !refs.includes(owner)) out.push(`${where} shows the recording of ${owner} but does not cite it.`);
     risky(scene.narration, cited, where);
     const words = scene.narration;
-    if (cited.some(x => x.status === 'demonstration') && !/maonyesho|\bdemo|video (ya|inayoonyesha)|shown in a (video|demonstration)/i.test(words))
+    if (cited.some(x => x.status === 'demonstration') && !/onyesho|\bdemo|video (ya|inayoonyesha)|shown in a (video|demonstration)/i.test(words))
       out.push(`${where} cites a demonstration and must say the feature was only shown in a demonstration.`);
     if (cited.some(x => x.status === 'unverified') && !NOT_CHECKED.test(words) && !HEDGE.test(words))
       out.push(`${where} cites unverified evidence and must say it is not confirmed.`);
     if (SAID_TESTED.test(words) && !cited.some(x => x.status === 'tested')) out.push(`${where} says something was tested but cites no tested evidence.`);
-    if (cited.length && !cited.some(x => ['tested', 'observed'].includes(x.status)) && sentences(words).some(s => /tumeshuhudia|tumeona|tuliona|we (saw|witnessed)/i.test(s) && !/maonyesho|\bdemo|\bvideo\b|demonstration/i.test(s)))
+    if (cited.length && !cited.some(x => ['tested', 'observed'].includes(x.status)) && sentences(words).some(s => /tumeshuhudia|tumeona|tuliona|we (saw|witnessed)/i.test(s) && !/onyesho|\bdemo|\bvideo\b|demonstration/i.test(s)))
       out.push(`${where} says we saw it ourselves, but the cited evidence is not our own observation.`);
     if (!refs.length && product && scene.narration.toLowerCase().includes(product.toLowerCase()) && CAPABILITY.test(scene.narration))
       out.push(`${where} says what ${product} does without citing any evidence.`);
