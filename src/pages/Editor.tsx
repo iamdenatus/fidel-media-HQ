@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { q, supabase, useLoad } from '../lib';
+import { api, q, supabase, useLoad } from '../lib';
+import { STATUS_LABEL, evidenceItems, openIssues } from '../../shared/grounding';
+import { kindLabel } from '../../shared/sources';
 import { FORMATS, type FormatId } from '../../shared/agents';
 import { normalizeData, type ContentData, type Scene } from '../../shared/types';
 import { checkQuality, spokenText, type Quality } from '../../shared/quality';
@@ -36,13 +38,16 @@ function Form({ content, research, sources, corrections, others, reload }: Await
   const dirty = title !== content.title || format !== content.format || JSON.stringify(d) !== JSON.stringify(content.data);
   const quality: Quality = checkQuality({
     agent: content.agent, format, language: content.language, title, data: d, sources,
-    claims: research ? auditClaims(research.claims, sources) : [], others, testedMedia: testedMedia(research?.investigation),
+    claims: research ? auditClaims(research.claims, sources) : [], others, testedMedia: testedMedia(research?.investigation), investigation: research?.investigation,
   });
   const set = (patch: Partial<ContentData>) => setD({ ...d, ...patch });
   const scene = (i: number, patch: Partial<Scene>) => set({ scenes: d.scenes.map((s, k) => (k === i ? { ...s, ...patch } : s)) });
   const slide = (i: number, patch: Partial<{ title: string; body: string }>) => set({ carousel: d.carousel.map((s, k) => (k === i ? { ...s, ...patch } : s)) });
   const update = (patch: object) => q(supabase.from('content').update(patch).eq('id', content.id));
   const save = () => update({ title, format, platform: FORMATS[format].platform, data: d, quality });
+  const items = evidenceItems(research ? auditClaims(research.claims, sources) : [], research?.investigation);
+  const issues = openIssues(d);
+  const checkable = !!research && ['draft', 'pending'].includes(content.status);
   const act = (name: string, fn: () => Promise<unknown>) => run(name, async () => { await fn(); await reload(); });
 
   return (
@@ -75,6 +80,10 @@ function Form({ content, research, sources, corrections, others, reload }: Await
                 <div className="flex gap-2"><input aria-label={`Scene ${i + 1} heading`} value={s.heading} onChange={e => scene(i, { heading: e.target.value })} /><Button variant="danger" aria-label={`Remove scene ${i + 1}`} onClick={() => set({ scenes: d.scenes.filter((_, k) => k !== i) })}>✕</Button></div>
                 <textarea aria-label={`Scene ${i + 1} narration`} rows={3} value={s.narration} onChange={e => scene(i, { narration: e.target.value })} placeholder="Narration" />
                 <input aria-label={`Scene ${i + 1} visual`} value={s.visual} onChange={e => scene(i, { visual: e.target.value })} placeholder="What the viewer sees" />
+                {items.length > 0 && <div className="text-xs">
+                  <input aria-label={`Scene ${i + 1} evidence`} key={(s.refs ?? []).join(' ')} defaultValue={(s.refs ?? []).join(' ')} onBlur={e => { const refs = e.target.value.toUpperCase().split(/[\s,]+/).filter(Boolean); if (refs.join(' ') !== (s.refs ?? []).join(' ')) scene(i, { refs, badRefs: undefined }); }} placeholder={`Evidence ids, e.g. ${items[0].id}`} />
+                  {(s.refs ?? []).map(id => { const x = items.find(y => y.id === id); return <p key={id} className="text-muted mt-0.5">{id}: {x ? `${STATUS_LABEL[x.status]}. ${x.text.slice(0, 160)}` : 'no such evidence'}</p>; })}
+                </div>}
                 <input aria-label={`Scene ${i + 1} chart`} value={s.chart ?? ''} onChange={e => scene(i, { chart: e.target.value || undefined })} placeholder="Optional chart data, e.g. 2020: 12, 2024: 30" />
               </div>
             ))}
@@ -112,8 +121,15 @@ function Form({ content, research, sources, corrections, others, reload }: Await
             ))}
             <p className="text-xs text-muted">Rule-based checks. They do not replace reading the sources.</p>
           </Card>
+          {checkable && <Card title="Fact check">
+            {!d.review ? <p className="text-sm text-muted mb-2">Not run yet.</p> : !issues.length ? <p className="text-sm mb-2">No open findings from {d.review.by}. Still read it against the evidence.</p>
+              : <ul className="text-sm space-y-2 mb-2">{issues.map(x => <li key={x.quote + x.problem}>{x.problem} <span className="text-muted">"{x.quote}"</span>
+                <Button variant="quiet" onClick={() => set({ review: { ...d.review!, issues: d.review!.issues.filter(y => y !== x) } })}>I checked: it is correct</Button></li>)}</ul>}
+            <Button variant="quiet" disabled={dirty || !!busy} onClick={() => act('f', () => api('review', { content_id: content.id }))}>{busy === 'f' ? 'Checking…' : 'Check facts'}</Button>
+            {quality.blockers.length > 0 && <Button variant="quiet" className="ml-2" disabled={dirty || !!busy} onClick={() => act('rw', async () => { await api('revise', { content_id: content.id }); await api('review', { content_id: content.id }); })}>{busy === 'rw' ? 'Rewriting…' : 'Rewrite to fix'}</Button>}
+          </Card>}
           <Card title="Sources">
-            {sources.length ? <ul className="text-sm space-y-1 max-h-72 overflow-auto">{sources.map((s: any) => <li key={s.id}>{s.ref} <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}</ul> : <p className="text-sm text-muted">No research attached.</p>}
+            {sources.length ? <ul className="text-sm space-y-1 max-h-72 overflow-auto">{sources.map((s: any) => <li key={s.id}>{s.ref} <Badge>{kindLabel(s.kind)}</Badge> <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}</ul> : <p className="text-sm text-muted">No research attached.</p>}
           </Card>
           <Card title="Corrections">
             <ul className="text-sm space-y-1 mb-2">{corrections.map((c: any) => <li key={c.id}>{c.created_at.slice(0, 10)}: {c.note}</li>)}</ul>

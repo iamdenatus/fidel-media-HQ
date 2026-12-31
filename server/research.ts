@@ -1,3 +1,4 @@
+import { classifySource } from '../shared/sources';
 import { AGENTS, type AgentId } from '../shared/agents';
 import type { Source } from '../shared/types';
 import { Env, HttpError, fetchJson } from './env';
@@ -46,7 +47,7 @@ async function earthobservatory(q: string): Promise<Raw[]> {
 }
 async function tavily(q: string, env: Env): Promise<Raw[]> {
   const d = await fetchJson('https://api.tavily.com/search', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.TAVILY_API_KEY}` }, body: JSON.stringify({ query: q, max_results: 6 }) }, 'Tavily');
-  return (d.results ?? []).map((r: any) => ({ title: clean(r.title), url: r.url, publisher: new URL(r.url).hostname, kind: 'web', excerpt: clean(r.content, 900) }));
+  return (d.results ?? []).map((r: any) => ({ title: clean(r.title), url: r.url, publisher: new URL(r.url).hostname, kind: classifySource(r.url, 'web'), excerpt: clean(r.content, 900) }));
 }
 
 const PROVIDERS: Record<string, (q: string, env: Env) => Promise<Raw[]>> = { wikipedia, hackernews, github, itunes, crossref, earthobservatory, tavily };
@@ -74,7 +75,7 @@ export async function inspectPage(raw: string): Promise<Raw> {
   const html = (await res.text()).slice(0, 400000);
   const title = clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1], 200) || u.hostname;
   const text = clean(html.replace(/<(script|style|nav|footer|svg|head)[\s\S]*?<\/\1>/gi, ' '), 2500);
-  return { title, url: u.href, publisher: u.hostname, kind: 'official', excerpt: text };
+  return { title, url: u.href, publisher: u.hostname, kind: classifySource(u.href, 'official'), excerpt: text };
 }
 
 export async function gather(agent: AgentId, query: string, env: Env, officialUrl?: string) {

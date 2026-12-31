@@ -1,6 +1,7 @@
 /** An imported evidence bundle is untrusted: statuses are re-derived here, never taken on its word. */
 import type { Claim, Source } from './types';
 import { domainOf } from './evidence';
+import { classifySource } from './sources';
 
 export type Evidence = 'tested' | 'seen' | 'documented' | 'demonstration' | 'unverified';
 export interface Finding {
@@ -65,24 +66,31 @@ export function toResearch(inv: Investigation) {
     return sources[sources.length - 1];
   };
   const home = inv.officialSources[0]?.url ?? '';
-  const observed = inv.access === 'accessed' && home
+  const seen = inv.access === 'accessed' && home;
+  const tested = seen && inv.findings.some(f => f.status === 'tested')
+    ? add(`FIDEL MEDIA HQ tests of ${inv.product} ${inv.appVersion}, ${inv.researchDate}`, home, 'tested', 'FIDEL MEDIA HQ') : undefined;
+  const observed = seen && inv.findings.some(f => f.status === 'seen')
     ? add(`FIDEL MEDIA HQ observations of ${inv.product} ${inv.appVersion}, ${inv.researchDate}`, home, 'observation', 'FIDEL MEDIA HQ') : undefined;
+  // One entry per address and kind: the same page is not both a demonstration and an official statement.
   const docs = new Map<string, Source>();
-  const doc = (url: string, title?: string) => {
-    let x = docs.get(url);
-    if (!x) { x = add(title || `${inv.product} documentation`, url, 'official', domainOf(url)); docs.set(url, x); }
+  const doc = (url: string, kind: string, title?: string) => {
+    let x = docs.get(kind + url);
+    if (!x) { x = add(title || `${inv.product} ${kind}`, url, kind, domainOf(url)); docs.set(kind + url, x); }
     return x;
   };
-  inv.officialSources.forEach(o => doc(o.url, o.title));
+  const official = new Set(inv.officialSources.map(o => domainOf(o.url)));
+  const kindOf = (url: string) => classifySource(url, official.has(domainOf(url)) ? 'official' : 'web');
+  inv.officialSources.forEach(o => doc(o.url, kindOf(o.url), o.title));
 
   const claims: Claim[] = inv.findings.map(f => {
-    const src = f.status === 'tested' || f.status === 'seen' ? observed : f.source ? doc(f.source) : undefined;
+    const src = f.status === 'tested' ? tested : f.status === 'seen' ? observed
+      : f.source ? doc(f.source, f.status === 'demonstration' ? 'demonstration' : f.status === 'unverified' ? 'unverified' : kindOf(f.source)) : undefined;
     // The excerpt carries the claim so the existing number check can trace every figure.
     if (src) src.excerpt = `${src.excerpt} ${f.claim}`.trim();
     const verified = !!src && ['tested', 'seen', 'documented'].includes(f.status);
     return { text: f.claim, status: verified ? 'verified' : 'unverified', refs: src ? [src.ref] : [], basis: f.status };
   });
-  if (observed) observed.excerpt = `${observed.excerpt} ${inv.environment}`.trim();
+  for (const x of [tested, observed]) if (x) x.excerpt = `${x.excerpt} ${inv.environment}`.trim();
 
   const n = (st: Evidence) => inv.findings.filter(f => f.status === st).length;
   const label = (p: Point) => `${p.text} (${p.basis})`;

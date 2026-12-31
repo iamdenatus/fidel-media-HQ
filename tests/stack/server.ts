@@ -17,6 +17,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const url = String(input?.url ?? input);
   if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
   const h = new URL(url).hostname;
+  if (PRODUCE && h.endsWith('tts.speech.microsoft.com') && existsSync('/tmp/fmhq-no-voice')) return new Response(JSON.stringify({ error: { message: 'quota', details: [{ violations: [{ quotaId: 'RequestsPerDay', quotaValue: '10' }] }] } }), { status: 429 });
   if (PRODUCE && h.endsWith('tts.speech.microsoft.com')) return new Response(new Uint8Array(speech(String(init.body))));
   if (PRODUCE && h === 'commons.wikimedia.org') return reply({ query: { pages: { 1: { index: 1, title: 'File:Obsidian graph view.png', imageinfo: [{ url: 'https://upload.wikimedia.org/x.jpg', width: 1600, mime: 'image/png', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Obsidian_graph_view.png', extmetadata: { LicenseShortName: { value: 'CC BY-SA 4.0' }, Artist: { value: '<a>Fixture Author</a>' } } }] } } } });
   if (PRODUCE && h === 'upload.wikimedia.org') return new Response(new Uint8Array(picture()), { headers: { 'content-type': 'image/jpeg' } });
@@ -40,12 +41,26 @@ let pictures = 0;
 const picture = () => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=1024x1024:rate=1,hue=h=${(pictures++ * 67) % 360}`, '-frames:v', '1', '-f', 'mjpeg', 'pipe:1']);
 const fakeAI = {
   async run(model: string, input: any) {
+    // TEST ONLY switches: a file in /tmp makes pictures fail like a used-up allowance.
+    if (model.includes('flux') && existsSync('/tmp/fmhq-no-pictures')) throw new Error('4006: you have used up your daily free allocation of 10,000 neurons');
     if (model.includes('flux')) return { image: picture().toString('base64') };
-    const note = input.messages[1].content as string;
+    const system = input.messages[0].content as string, note = input.messages[1].content as string;
+    if (system.includes('strict fact checker')) return { response: { issues: note.includes('ni bure kabisa') ? [{ quote: 'ni bure kabisa', problem: 'No evidence says it is free.' }] : [], scores: { explanation: 80, engagement: 75, originality: 70 } } };
+    if (system.includes('You write for FIDEL MEDIA HQ')) return { response: draft(note) };
     return { response: { query: /Obsidian/.test(note) && /Graph/.test(note) ? 'Obsidian graph' : '', prompt: 'fixture' } };
   },
 };
 
+// The first draft has the faults seen live (a price claim, combined ids); the rewrite removes the claim.
+const draft = (note: string) => ({
+  value: 'Jinsi ya kuunganisha notes zako kwa link na template',
+  titles: ['Unganisha mawazo yako'], caption: 'Unganisha mawazo yako kwa link.', hashtags: ['#Obsidian'], linkedin: 'Njia ya kuunganisha notes.', carousel: [], thumbnail: { headline: 'Unganisha notes', concept: 'c' },
+  scenes: [
+    { refs: [], recording: '', heading: 'Mawazo yaliyotawanyika', narration: 'Je, mawazo yako yamesambaa kila mahali na huwezi kuyapata unapoyahitaji? Tuseme wewe ni mwanafunzi.', visual: 'Desk' },
+    { refs: ['F1'], recording: 'F1', heading: 'Andika link', narration: 'Katika majaribio yetu, tuliandika [[Msimbazi]] kwenye note na ikabaki kama maandishi.', visual: 'Link' },
+    { refs: ['F2, F4'], recording: 'F2, F4', heading: 'Template', narration: note.includes('This is a second draft') ? 'Fungua Settings, kisha Files and links, uchague template. Jaribu leo.' : 'Fungua Settings, kisha Files and links, uchague template. Programu hii ni bure kabisa.', visual: 'Settings' },
+  ],
+});
 const sql = (q: string) => execFileSync('psql', ['-h', '/tmp', '-p', '5439', '-U', 'postgres', '-d', 'fmhq', '-tAc', q]).toString();
 const token = (email: string) => new SignJWT({ role: 'authenticated', email }).setProtectedHeader({ alg: 'HS256' }).setSubject(users[email]).setExpirationTime('2h').sign(SECRET);
 const userOf = async (auth?: string) => {

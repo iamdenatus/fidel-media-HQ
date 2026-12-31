@@ -4,6 +4,7 @@ import { api, q, supabase, useLoad } from '../lib';
 import { AGENTS, AGENT_IDS, FORMATS, type AgentId, type FormatId } from '../../shared/agents';
 import { importInvestigation } from '../investigation';
 import type { Investigation } from '../../shared/investigation';
+import { kindLabel } from '../../shared/sources';
 import { AgentTag, Badge, Button, Card, Empty, Field, Page, Problem, useAction } from '../ui';
 
 export default function Research() {
@@ -67,6 +68,7 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
   const [format, setFormat] = useState<FormatId>('short');
   const [series, setSeries] = useState(AGENTS[agent].series[0]);
   const [language, setLanguage] = useState('sw');
+  const [stage, setStage] = useState('Writing…');
   const { busy, run, feedback } = useAction();
   const { data: sources } = useLoad(() => q<any[]>(supabase.from('sources').select('*').eq('research_id', record.id).order('accessed_at')), [record.id]);
   const sorted = [...(sources ?? [])].sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
@@ -88,7 +90,22 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
           <Field label="Format"><select value={format} onChange={e => setFormat(e.target.value as FormatId)}>{Object.entries(FORMATS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</select></Field>
           <Field label="Series"><select value={series} onChange={e => setSeries(e.target.value)}>{AGENTS[agent].series.map(s => <option key={s}>{s}</option>)}</select></Field>
           <Field label="Language"><select value={language} onChange={e => setLanguage(e.target.value)}><option value="sw">Kiswahili</option><option value="en">English</option></select></Field>
-          <Button disabled={!!busy} onClick={() => run('g', async () => { const r = await api('generate', { agent, research_id: record.id, format, series, language }); nav(`/studio/${r.id}`); })}>{busy === 'g' ? 'Writing…' : 'Write draft'}</Button>
+          <Button disabled={!!busy} onClick={() => run('g', async () => {
+            setStage('Writing…');
+            const r = await api('generate', { agent, research_id: record.id, format, series, language });
+            // Check the draft against its evidence, and rewrite once if it fails. A failure here leaves a draft that stays blocked.
+            if (r.provider) try {
+              setStage('Checking facts…');
+              const first = await api('review', { content_id: r.id });
+              if (first.problems.length) {
+                setStage('Fixing what the check found…');
+                await api('revise', { content_id: r.id });
+                setStage('Checking again…');
+                await api('review', { content_id: r.id });
+              }
+            } catch (e: any) { console.warn('Fact check: ' + e.message); }
+            nav(`/studio/${r.id}`);
+          })}>{busy === 'g' ? stage : 'Write draft'}</Button>
         </div>
         <div className="mt-3 flex gap-2 flex-wrap">
           <Button variant="quiet" disabled={!!busy} onClick={() => run('k', async () => {
@@ -101,7 +118,7 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
       </Card>
       <Card title={`Sources (${sorted.length})`}>
         <ul className="divide-y divide-line">{sorted.map(s => (
-          <li key={s.id} className="py-2 text-sm"><strong>{s.ref}</strong> <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a> <Badge>{s.kind}</Badge>
+          <li key={s.id} className="py-2 text-sm"><strong>{s.ref}</strong> <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a> <Badge>{kindLabel(s.kind)}</Badge>
             <p className="text-xs text-muted">{s.publisher}. {s.excerpt?.slice(0, 220)}</p></li>))}</ul>
       </Card>
     </div>

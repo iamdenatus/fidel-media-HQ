@@ -6,6 +6,10 @@ const cfg = window.FMHQ_CONFIG?.url ? window.FMHQ_CONFIG : { url: import.meta.en
 export const configured = !!(cfg.url && cfg.anonKey);
 export const supabase: SupabaseClient = configured ? createClient(cfg.url!, cfg.anonKey!) : (null as never);
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string, public retryAfter?: number) { super(message); }
+}
+
 export async function apiRaw(path: string, body?: unknown): Promise<Response> {
   const token = (await supabase.auth.getSession()).data.session?.access_token;
   const res = await fetch('/api/' + path, {
@@ -13,7 +17,10 @@ export async function apiRaw(path: string, body?: unknown): Promise<Response> {
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `Server error ${res.status}`);
+  if (!res.ok) {
+    const j = await res.json().catch(() => null);
+    throw new ApiError(j?.error ?? `Server error ${res.status}`, res.status, j?.code, j?.retryAfter);
+  }
   return res;
 }
 export const api = async <T = any>(path: string, body?: unknown): Promise<T> => (await apiRaw(path, body)).json();
