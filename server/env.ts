@@ -20,7 +20,9 @@ export interface Env {
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string,
+    /** quota_daily, rate_limit, auth, model or temporary: tells the browser whether trying again can help. */
+    public code?: string, public retryAfter?: number) { super(message); }
 }
 
 export async function fetchJson(url: string, init?: RequestInit, label = 'Request'): Promise<any> {

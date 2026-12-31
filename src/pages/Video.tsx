@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { zipSync } from 'fflate';
-import { apiRaw, download, loadBrand, q, slug, supabase, useLoad, type Brand } from '../lib';
+import { ApiError, download, loadBrand, q, slug, supabase, useLoad, type Brand } from '../lib';
 import { FORMATS, type FormatId } from '../../shared/agents';
 import type { ContentData, Scene } from '../../shared/types';
 import { buildCues, estimateSeconds, toSrt, toVtt } from '../../shared/subtitles';
 import { drawCard, drawFrame, parseChart, renderVideo, toPng, verifyVideo, videoMime, type Check, type Look, type Visual } from '../video';
-import { generateVisual, generateVoices, loadVoices, uploadVoice, type Voice } from '../assets';
+import { generateVisual, generateVoices, loadVoices, patiently, uploadVoice, type Voice } from '../assets';
 import { checkQuality } from '../../shared/quality';
 import { auditClaims } from '../../shared/evidence';
+import { testedMedia } from '../../shared/investigation';
 import { loadContent } from './Editor';
 import { Badge, Button, Card, Empty, Field, Loading, Page, Problem, useAction } from '../ui';
 
@@ -66,6 +67,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
   const [step, setStep] = useState('');
   const [loading, setLoading] = useState(true);
   const [output, setOutput] = useState<{ url: string; ext: string; checks: Check[] }>();
+  const [fallbacks, setFallbacks] = useState<string[]>([]);
   const [upload, setUpload] = useState<{ file?: File; credit: string; license: string }>({ credit: '', license: 'own' });
   const { busy, run, feedback } = useAction();
   const audio = scenes.map((_, i) => voices[i]?.buffer ?? null);
@@ -75,13 +77,19 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
   const locked = content.status === 'published';
   const ac = () => (context.current ??= new AudioContext());
   const passed = !!output && output.checks.every(c => c.ok);
-  const quality = checkQuality({ agent: content.agent, format: content.format, language: content.language, title: content.title, data, sources, claims: research ? auditClaims(research.claims, sources) : [], others });
+  const quality = checkQuality({ agent: content.agent, format: content.format, language: content.language, title: content.title, data, sources, claims: research ? auditClaims(research.claims, sources) : [], others, testedMedia: testedMedia(research?.investigation), investigation: research?.investigation });
 
-  const loadVisuals = (list: Scene[], library: any[]) => Promise.all(list.map(async s => {
+  const loadVisuals = (list: Scene[], library: any[]) => Promise.all(list.map(async (s, i) => {
     const m = library.find(x => x.id === s.assetId);
     if (!m) return {} as Visual;
-    const blob = await q<Blob>(supabase.storage.from('media').download(m.path));
-    return loadVisual(URL.createObjectURL(blob), m.mime, m.credit);
+    try {
+      const blob = await q<Blob>(supabase.storage.from('media').download(m.path));
+      return await loadVisual(URL.createObjectURL(blob), m.mime, m.credit);
+    } catch (e: any) {
+      // Left empty, so rendering stops and names the scene instead of producing a video with a hole in it.
+      console.warn(`Scene ${i + 1} visual: ${e.message}`);
+      return {} as Visual;
+    }
   }));
 
   // Stored voice and pictures come back with the page; a changed script or asset reloads them.
@@ -110,19 +118,31 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
   const patch = (i: number, p: Partial<Scene>) => saveScenes(scenes.map((s, k) => (k === i ? { ...s, ...p } : s)));
   const setVoice = (i: number, v: Voice) => setVoices(a => scenes.map((_, k) => (k === i ? v : a[k] ?? null)));
 
-  /** Gives every scene without a picture (or chart) one of its own. Saves the script once, at the end. */
+  /** Gives every scene without a picture (or chart) one of its own. A scene whose picture fails gets a labelled text card. */
   const makeVisuals = async () => {
     const next = [...scenes];
     const used = media.filter(m => next.some(s => s.assetId === m.id)).map(m => m.name);
-    let changed = false;
+    const failed: string[] = [];
+    // Saving a change sends approved work back to draft, so a failure alone must never save anything there.
+    const frozen = !['draft', 'pending'].includes(content.status);
+    let changed = false, spent = '';
     try {
       for (const [i, s] of next.entries()) {
         if (s.assetId || parseChart(s.chart).length) continue;
         setStep(`Generating visuals: scene ${i + 1} of ${next.length}`);
-        const made = await generateVisual(content, s, used);
-        used.push(made.source); next[i] = { ...s, assetId: made.id }; changed = true;
+        try {
+          if (spent) throw new Error(spent);
+          const made = await patiently(() => generateVisual(content, s, used));
+          used.push(made.source); next[i] = { ...s, assetId: made.id, card: undefined }; changed = true;
+        } catch (e: any) {
+          if (e instanceof ApiError && e.code === 'quota_daily') spent = e.message;
+          failed.push(`Scene ${i + 1}: ${e.message}`);
+          if (!frozen) { next[i] = { ...s, card: true }; changed = true; }
+        }
       }
     } finally { if (changed) await saveScenes(next); }
+    if (frozen && failed.length) throw new Error(`${failed.join(' ')} This item is ${content.status}, so it was left as it is.`);
+    setFallbacks(failed);
     return next;
   };
   const makeVoices = () => generateVoices(content, scenes, voices, ac(), setVoice, setStep);
@@ -136,7 +156,8 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
       const n = `Scene ${i + 1}`;
       if (!s.silent && !s.narration.trim()) out.push(`${n} has no narration. Write it, or mark the scene as intentionally silent.`);
       if (!s.silent && s.narration.trim() && !sound[i]) out.push(`${n} has no voiceover.`);
-      if (!parseChart(s.chart).length && !pics[i]?.image && !pics[i]?.video) out.push(`${n} has no visual.`);
+      // A text card is a deliberate stand-in; a scene that should have a file must have it.
+      if (!parseChart(s.chart).length && !pics[i]?.image && !pics[i]?.video && !(s.card && !s.assetId)) out.push(`${n} has no visual.`);
     });
     return out;
   };
@@ -165,8 +186,11 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
 
   const produce = async () => {
     await ac().resume(); // must follow the click directly or the browser keeps audio paused
-    const sound = await makeVoices();
+    // Visuals are made even when the voice service refuses, so one limit does not block both.
+    let voiceError: Error | undefined;
+    const sound = await makeVoices().catch((e: Error) => { voiceError = e; return voices; });
     const list = await makeVisuals();
+    if (voiceError) throw new Error(`Voiceover stopped: ${voiceError.message} The visuals are saved.`);
     const library = await q<any[]>(supabase.from('media').select('*'));
     const pics = await loadVisuals(list, library);
     setVisuals(pics);
@@ -210,8 +234,10 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
             <div className="flex flex-wrap gap-2 items-center">
               <Button disabled={working || locked} onClick={() => run('produce', produce)}>Produce video</Button>
               <Button variant="quiet" disabled={working} onClick={() => run('tts', async () => { await ac().resume(); await makeVoices(); return 'Voiceover ready. Listen to each scene.'; })}>Generate voiceover</Button>
-              <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { await makeVisuals(); return 'Visuals ready. Check that each one fits its scene.'; })}>Generate visuals</Button>
+              <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { const list = await makeVisuals(); return list.some(s => s.card && !s.assetId) ? 'Some pictures failed and use a text card. See the reasons below.' : 'Visuals ready. Check that each one fits its scene.'; })}>Generate visuals</Button>
             </div>
+            {scenes.some((s, i) => !s.silent && s.narration.trim() && !voices[i]) && !loading && <p className="text-xs text-muted mt-2">Voice needed for {scenes.filter((s, i) => !s.silent && s.narration.trim() && !voices[i]).length} scene(s): about one provider request each. Saved audio is reused.</p>}
+            {fallbacks.length > 0 && <ul className="text-sm text-amber-800 mt-2" aria-label="Picture failures">{fallbacks.map(f => <li key={f}>{f} A text card is used.</li>)}</ul>}
             {state && <p role="status" aria-live="polite" className="text-sm mt-2">{state}{busy && step === 'Rendering video' ? ` ${Math.round(progress * 100)}%` : ''}</p>}
           </Card>
           <Card title="2. Scenes">
@@ -224,7 +250,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
                 <p className="text-xs text-muted">Visual plan: {s.visual || 'none written'}</p>
                 <p className="text-xs">
                   <Badge tone={voices[i] ? 'good' : 'plain'}>{voices[i] ? `Voice: ${voices[i]!.provider}, ${voices[i]!.buffer.duration.toFixed(1)} s` : s.silent ? 'Silent by choice' : 'No voice yet'}</Badge>{' '}
-                  <Badge tone={m || parseChart(s.chart).length ? 'good' : 'plain'}>{m ? m.credit : parseChart(s.chart).length ? 'Chart' : 'No visual yet'}</Badge>
+                  <Badge tone={m || parseChart(s.chart).length ? 'good' : 'plain'}>{m ? m.credit : parseChart(s.chart).length ? 'Chart' : s.card ? 'Text card (no picture)' : 'No visual yet'}</Badge>{s.refs?.length ? <> <Badge>Evidence {s.refs.join(', ')}</Badge></> : null}
                 </p>
                 <div className="grid sm:grid-cols-2 gap-2">
                   <Field label="Visual asset"><select value={s.assetId ?? ''} disabled={working || locked} onChange={e => run('as', () => patch(i, { assetId: e.target.value || undefined }))}>
@@ -233,8 +259,8 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
                 </div>
                 <div className="flex flex-wrap gap-2 items-center">
                   {voices[i] && <Button variant="quiet" onClick={() => { const n = ac().createBufferSource(); n.buffer = voices[i]!.buffer; n.connect(ac().destination); void ac().resume(); n.start(); }}>Play voice</Button>}
-                  <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { setStep(`Generating visuals: scene ${i + 1} of ${scenes.length}`); const made = await generateVisual(content, s, media.map(x => x.name)); await patch(i, { assetId: made.id }); })}>New picture</Button>
-                  <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { setStep(`Generating visuals: scene ${i + 1} of ${scenes.length}`); const made = await generateVisual(content, s, [], true); await patch(i, { assetId: made.id }); })}>AI illustration</Button>
+                  <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { setStep(`Generating visuals: scene ${i + 1} of ${scenes.length}`); const made = await generateVisual(content, s, media.map(x => x.name)); await patch(i, { assetId: made.id, card: undefined }); })}>New picture</Button>
+                  <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { setStep(`Generating visuals: scene ${i + 1} of ${scenes.length}`); const made = await generateVisual(content, s, [], true); await patch(i, { assetId: made.id, card: undefined }); })}>AI illustration</Button>
                   <label className="flex gap-1 text-xs items-center"><input type="checkbox" checked={!!s.silent} disabled={working || locked} onChange={e => run('as', () => patch(i, { silent: e.target.checked || undefined }))} />Intentionally silent</label>
                 </div>
               </li>); })}</ul>

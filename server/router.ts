@@ -2,7 +2,9 @@ import { AGENTS, FORMATS, type AgentId, type FormatId } from '../shared/agents';
 import type { Source } from '../shared/types';
 import { auditClaims } from '../shared/evidence';
 import { Env, HttpError, fetchJson } from './env';
-import { analyse, complete, geminiModel, workersModel, writeContent } from './ai';
+import { analyse, complete, geminiModel, problemsOf, reviewContent, workersModel, writeContent } from './ai';
+import { normalizeData } from '../shared/types';
+import { evidenceItems } from '../shared/grounding';
 import { gather, trends, inspectPage } from './research';
 import { speak } from './voice';
 import { findVisual } from './visuals';
@@ -49,6 +51,9 @@ async function authorise(req: Request, env: Env) {
   }
   return d;
 }
+
+const note = (d: ReturnType<typeof db>, event: string, detail: string) =>
+  d.insert('logs', { level: 'warn', event, detail: detail.slice(0, 500) }).catch(() => {});
 
 const str = (v: unknown, name: string, max = 300) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) {
@@ -283,6 +288,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           sources,
           investigation: research.investigation,
         });
+        if (out.skipped) await note(d, 'generate', `Preferred model skipped: ${out.skipped}`);
         const [row] = await d.insert('content', {
           agent,
           research_id: research.id,
@@ -295,6 +301,38 @@ export async function handle(req: Request, env: Env): Promise<Response> {
           ai_provider: out.provider,
         });
         return json({ id: row.id, provider: out.provider });
+      }
+      // One model call per request: check, then rewrite if needed, then check again.
+      case 'review':
+      case 'revise': {
+        const [c] = await d.get(`content?id=eq.${uuid(body.content_id)}`);
+        if (!c) throw new HttpError(404, 'Content not found');
+        if (!['draft', 'pending'].includes(c.status)) throw new HttpError(409, 'Only a draft can be checked or rewritten, so approved work stays as it is');
+        const [research] = c.research_id ? await d.get(`research?id=eq.${c.research_id}`) : [];
+        if (!research) throw new HttpError(409, 'This content has no research to check against');
+        const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
+        const claims = auditClaims(research.claims, sources);
+        const data = normalizeData(c.data);
+        // The model takes a while. Write only if nobody saved or approved the item meanwhile.
+        const save = async (patch: object) => {
+          const rows = await d.patch(`content?id=eq.${c.id}&status=in.(draft,pending)&updated_at=eq.${encodeURIComponent(c.updated_at)}`, patch);
+          if (!rows.length) throw new HttpError(409, 'This item changed while it was being checked, so nothing was overwritten. Try again.');
+        };
+        if (path === 'review') {
+          const review = await reviewContent(env, { data, claims, investigation: research.investigation, language: c.language });
+          await save({ data: { ...data, grounded: true, review } });
+          const problems = problemsOf({ ...data, review }, evidenceItems(claims, research.investigation), research.investigation?.product ?? '');
+          return json({ problems });
+        }
+        const problems = problemsOf(data, evidenceItems(claims, research.investigation), research.investigation?.product ?? '');
+        if (!problems.length) return json({ changed: false });
+        const out = await writeContent(env, {
+          agent: c.agent, format: c.format, language: c.language, series: c.series, topic: research.topic,
+          summary: research.summary, claims, sources, investigation: research.investigation, fix: { previous: data, problems },
+        });
+        if (!out.provider) throw new HttpError(409, 'No AI provider is configured for a rewrite');
+        await save({ title: (out.data.titles[0] || c.title).slice(0, 300), data: out.data, ai_provider: out.provider });
+        return json({ changed: true });
       }
       case 'tts': {
         const only = ['azure', 'gemini', 'workers'].includes(body.voice) ? body.voice : undefined;
@@ -372,11 +410,11 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     const status = e instanceof HttpError ? e.status : 500;
     const message = e instanceof HttpError ? e.message : (e?.message || String(e) || 'Unexpected server error');
     console.error(path, status, e.message);
-    if (status >= 500 && database) {
+    if ((status >= 500 || status === 429) && database) {
       await database
         .insert('logs', { level: 'error', event: path, detail: String(e.message).slice(0, 500) })
         .catch(() => {});
     }
-    return json({ error: message }, status);
+    return json({ error: message, ...(e instanceof HttpError ? { code: e.code, retryAfter: e.retryAfter } : {}) }, status);
   }
 }

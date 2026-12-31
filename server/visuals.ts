@@ -78,6 +78,8 @@ export async function nasa(query: string, name = ''): Promise<Found[]> {
   });
 }
 
+const spent = (message: string) => /neurons|daily (free )?allocation|quota|4006/i.test(message);
+
 export async function findVisual(env: Env, input: { topic: string; agent: 'tech' | 'spatial'; scene: SceneText; exclude: string[]; illustrate?: boolean }): Promise<VisualResult> {
   const plan = await planScene(env, input.topic, input.scene);
   const failures: string[] = [];
@@ -96,8 +98,14 @@ export async function findVisual(env: Env, input: { topic: string; agent: 'tech'
   }
   if (!env.AI) throw new HttpError(409, `No suitable licensed image was found and Cloudflare Workers AI is not available. ${failures.join(' | ')}`);
   let d: any;
-  try { d = await env.AI.run(IMAGE_MODEL, { prompt: `${plan.prompt}. Clean editorial style, no text, no letters, no logos, no software interface or app screen, no computer windows or menus.`.slice(0, 2000), steps: 6 }); }
-  catch (e: any) { throw new HttpError(502, `Image generation failed: ${e.message}`); }
+  const draw = () => env.AI!.run(IMAGE_MODEL, { prompt: `${plan.prompt}. Clean editorial style, no text, no letters, no logos, no software interface or app screen, no computer windows or menus.`.slice(0, 2000), steps: 6 });
+  try {
+    // One retry for a passing fault; a used-up allowance is not retried.
+    d = await draw().catch(e => { if (spent(e.message)) throw e; return draw(); });
+  } catch (e: any) {
+    if (spent(e.message)) throw new HttpError(429, `Cloudflare's free daily image allowance is used up (${e.message}). It resets at 03:00 Tanzania time. ${failures.join(' | ')}`, 'quota_daily');
+    throw new HttpError(502, `Image generation failed: ${e.message}. ${failures.join(' | ')}`, 'temporary');
+  }
   if (!d?.image) throw new HttpError(502, 'Image generation returned nothing');
   const bin = atob(d.image), body = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);

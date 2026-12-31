@@ -1,6 +1,11 @@
 import { AGENTS, FORMATS, type AgentId, type FormatId } from './agents';
 import type { Claim, ContentData, Source } from './types';
 import { domainOf, numbersIn } from './evidence';
+import { checkGrounding, evidenceItems, openIssues } from './grounding';
+import type { Investigation } from './investigation';
+
+/** [Eleza kwa...] is unfinished text; [[Note name]] is Obsidian's link syntax and is not. */
+export const hasPlaceholder = (t: string) => /\[[^\[\]]{3,}\]/.test(t.replace(/\[\[[^\[\]]*\]\]/g, ' ')) || /\b(TODO|TBD|FIXME)\b|\bXXX+\b|lorem ipsum/i.test(t);
 
 export interface Score { key: string; score: number; notes: string[] }
 export interface Quality { overall: number; scores: Score[]; blockers: string[] }
@@ -26,6 +31,7 @@ export function checkQuality(input: {
   claims: Claim[]; sources: Source[]; others: string[];
   /** Media ids of recordings and screenshots from tests that passed. */
   testedMedia?: Set<string>;
+  investigation?: Investigation | null;
 }): Quality {
   const { agent, format, language, data, claims, sources, others, title } = input;
   const body = allText(data);
@@ -35,7 +41,7 @@ export function checkQuality(input: {
   const add = (key: string, score: number, notes: string[] = []) => out.push({ key, score: clamp(score), notes });
 
   if (words(spoken).length < 20) blockers.push('The main text for this format is missing or very short.');
-  if (/\[[^\]]{3,}\]/.test(body)) blockers.push('There are unfilled [placeholders].');
+  if (hasPlaceholder(body)) blockers.push('There are unfilled [placeholders].');
   const tested = /\b(nimejaribu|tumejaribu|nilijaribu|tulijaribu|tulipojaribu|katika majaribio yetu|i tested|we tested|i tried|we tried|in our test)/i;
   const proof = input.testedMedia ?? new Set<string>();
   if (!data.handsOnTested) {
@@ -45,6 +51,22 @@ export function checkQuality(input: {
     });
   }
   if (words(data.value ?? '').length < 5) blockers.push('State what the audience will learn or solve (at least five words).');
+
+  // Grounding applies to anything written from evidence; older content without references is left as it was.
+  const grounded = data.grounded || data.scenes.some(s => s.refs?.length || s.badRefs?.length);
+  if (grounded) {
+    blockers.push(...checkGrounding(data, evidenceItems(claims, input.investigation), input.investigation?.product ?? ''));
+    if (!data.review) blockers.push('The AI fact check has not run on this draft. Press "Check facts".');
+    else {
+      openIssues(data).forEach(x => blockers.push(`Fact check: ${x.problem} ("${x.quote.slice(0, 90)}")`));
+      const s = data.review.scores;
+      if (s) {
+        add('Explanation', s.explanation, s.explanation < 60 ? ['Say why it helps and how to do it, not only what it is.'] : []);
+        add('Engagement', s.engagement, s.engagement < 60 ? ['The opening or the flow is weak.'] : []);
+        if (s.explanation < 40) blockers.push('The explanation is too weak: it does not tell the viewer why or how.');
+      }
+    }
+  }
 
   // Accuracy: numbers must be traceable.
   const evidenceNums = new Set(sources.flatMap(s => numbersIn(s.title + ' ' + s.excerpt)));
