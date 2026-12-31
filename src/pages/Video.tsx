@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { zipSync } from 'fflate';
 import { ApiError, download, loadBrand, q, slug, supabase, useLoad, type Brand } from '../lib';
 import { FORMATS, type FormatId } from '../../shared/agents';
-import type { ContentData, Scene } from '../../shared/types';
+import { drawn, needsCapture, type ContentData, type Scene } from '../../shared/types';
 import { buildCues, estimateSeconds, toSrt, toVtt } from '../../shared/subtitles';
 import { drawCard, drawFrame, parseChart, renderVideo, toPng, verifyVideo, videoMime, type Check, type Look, type Visual } from '../video';
 import { generateVisual, generateVoices, loadVoices, patiently, uploadVoice, type Voice } from '../assets';
@@ -128,7 +128,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
     let changed = false, spent = '';
     try {
       for (const [i, s] of next.entries()) {
-        if (s.assetId || parseChart(s.chart).length) continue;
+        if (s.assetId || parseChart(s.chart).length || drawn(s)) continue;
         setStep(`Generating visuals: scene ${i + 1} of ${next.length}`);
         try {
           if (spent) throw new Error(spent);
@@ -157,7 +157,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
       if (!s.silent && !s.narration.trim()) out.push(`${n} has no narration. Write it, or mark the scene as intentionally silent.`);
       if (!s.silent && s.narration.trim() && !sound[i]) out.push(`${n} has no voiceover.`);
       // A text card is a deliberate stand-in; a scene that should have a file must have it.
-      if (!parseChart(s.chart).length && !pics[i]?.image && !pics[i]?.video && !(s.card && !s.assetId)) out.push(`${n} has no visual.`);
+      if (!parseChart(s.chart).length && !pics[i]?.image && !pics[i]?.video && !drawn(s) && !(s.card && !s.assetId)) out.push(`${n} has no visual.`);
     });
     return out;
   };
@@ -172,15 +172,18 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
     abort.current = new AbortController();
     setOutput(undefined);
     rendering.current = true;
+    let wake: { release(): Promise<void> } | undefined;
     try {
       canvas.current!.width = fmt.w; canvas.current!.height = fmt.h;
       setStep('Rendering video');
+      // A long render must not be interrupted by the screen going to sleep.
+      wake = await (navigator as any).wakeLock?.request('screen').catch(() => undefined);
       const r = await renderVideo({ canvas: canvas.current!, scenes: list, visuals: pics, audio: buffers, durations: lengths, cues: timing, look, context: ac(), onProgress: setProgress, signal: abort.current.signal });
       setStep('Running quality checks');
       const checks = await verifyVideo(r.blob, { scenes: list, audio: buffers, durations: lengths, context: ac(), w: fmt.w, h: fmt.h });
       setOutput({ url: URL.createObjectURL(r.blob), ext: r.ext, checks });
       if (checks.some(c => !c.ok)) throw new Error('The video failed a quality check. See the list under the player.');
-    } finally { rendering.current = false; }
+    } finally { rendering.current = false; void wake?.release(); }
     return 'Ready for approval. Watch it before you export.';
   };
 
@@ -236,7 +239,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
               <Button variant="quiet" disabled={working} onClick={() => run('tts', async () => { await ac().resume(); await makeVoices(); return 'Voiceover ready. Listen to each scene.'; })}>Generate voiceover</Button>
               <Button variant="quiet" disabled={working || locked} onClick={() => run('pictures', async () => { const list = await makeVisuals(); return list.some(s => s.card && !s.assetId) ? 'Some pictures failed and use a text card. See the reasons below.' : 'Visuals ready. Check that each one fits its scene.'; })}>Generate visuals</Button>
             </div>
-            {scenes.some((s, i) => !s.silent && s.narration.trim() && !voices[i]) && !loading && <p className="text-xs text-muted mt-2">Voice needed for {scenes.filter((s, i) => !s.silent && s.narration.trim() && !voices[i]).length} scene(s): about one provider request each. Saved audio is reused.</p>}
+            {scenes.some((s, i) => !s.silent && s.narration.trim() && !voices[i]) && !loading && <p className="text-xs text-muted mt-2">Voice needed for {scenes.filter((s, i) => !s.silent && s.narration.trim() && !voices[i]).length} scene(s): about one provider request each. The free Gemini voice allows only a small number a day (about 10), so a long video can take several days; Azure's free tier or your own recording avoids that. Saved audio is reused.</p>}
             {fallbacks.length > 0 && <ul className="text-sm text-amber-800 mt-2" aria-label="Picture failures">{fallbacks.map(f => <li key={f}>{f} A text card is used.</li>)}</ul>}
             {state && <p role="status" aria-live="polite" className="text-sm mt-2">{state}{busy && step === 'Rendering video' ? ` ${Math.round(progress * 100)}%` : ''}</p>}
           </Card>
@@ -248,9 +251,10 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
                 <button className="text-left text-sm font-semibold underline cursor-pointer" onClick={() => setPreview(i)}>Scene {i + 1}: {s.heading || '(no heading)'}</button>
                 <p className="text-sm">{s.narration}</p>
                 <p className="text-xs text-muted">Visual plan: {s.visual || 'none written'}</p>
+                {needsCapture(s) && <p className="text-xs text-amber-800">This scene should show the real product. Upload a screenshot or recording and choose it here; until then only the on-screen points are shown.</p>}
                 <p className="text-xs">
                   <Badge tone={voices[i] ? 'good' : 'plain'}>{voices[i] ? `Voice: ${voices[i]!.provider}, ${voices[i]!.buffer.duration.toFixed(1)} s` : s.silent ? 'Silent by choice' : 'No voice yet'}</Badge>{' '}
-                  <Badge tone={m || parseChart(s.chart).length ? 'good' : 'plain'}>{m ? m.credit : parseChart(s.chart).length ? 'Chart' : s.card ? 'Text card (no picture)' : 'No visual yet'}</Badge>{s.refs?.length ? <> <Badge>Evidence {s.refs.join(', ')}</Badge></> : null}
+                  <Badge tone={m || parseChart(s.chart).length ? 'good' : 'plain'}>{m ? m.credit : parseChart(s.chart).length ? 'Chart' : drawn(s) ? `${s.visualType === 'diagram' ? 'Diagram' : 'List'}: ${s.points!.join(' · ')}` : s.card ? 'Text card (no picture)' : 'No visual yet'}</Badge>{s.refs?.length ? <> <Badge>Evidence {s.refs.join(', ')}</Badge></> : null}
                 </p>
                 <div className="grid sm:grid-cols-2 gap-2">
                   <Field label="Visual asset"><select value={s.assetId ?? ''} disabled={working || locked} onChange={e => run('as', () => patch(i, { assetId: e.target.value || undefined }))}>
@@ -286,7 +290,7 @@ function Studio({ content, research, media, brand, sources, others, reload }: Aw
         <div className="space-y-4">
           <Card title="3. Preview, check and export">
             <canvas ref={canvas} className="w-full max-h-[70vh] object-contain border border-line" aria-label="Video preview" />
-            <p className="text-xs text-muted mt-2">About {Math.round(durations.reduce((a, b) => a + b, 0))} seconds.</p>
+            <p className="text-xs text-muted mt-2">{(t => `${Math.floor(t / 60)} min ${Math.round(t % 60)} s${voices.every((v, i) => v || scenes[i]?.silent) ? ', measured from the audio' : ', estimated'}. Rendering takes the same time.`)(durations.reduce((a, b) => a + b, 0))}</p>
             <div className="flex flex-wrap gap-2 mt-2">
               <Button disabled={working} onClick={() => run('render', async () => { await ac().resume(); return render(scenes, visuals, voices); })}>{busy === 'render' ? `Rendering ${Math.round(progress * 100)}%` : 'Render video'}</Button>
               {(busy === 'render' || busy === 'produce') && step === 'Rendering video' && <Button variant="danger" onClick={() => abort.current?.abort()}>Cancel</Button>}

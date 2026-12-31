@@ -61,7 +61,7 @@ export function assertPublicUrl(raw: string): URL {
     throw new HttpError(400, 'Only public https:// website addresses can be inspected');
   return u;
 }
-export async function inspectPage(raw: string): Promise<Raw> {
+export async function inspectPage(raw: string, keep = 2500): Promise<Raw> {
   let u = assertPublicUrl(raw);
   let res: Response | undefined;
   for (let i = 0; i < 4; i++) {
@@ -74,7 +74,7 @@ export async function inspectPage(raw: string): Promise<Raw> {
   if (!(res.headers.get('content-type') ?? '').includes('text/')) throw new HttpError(400, 'That address is not a web page');
   const html = (await res.text()).slice(0, 400000);
   const title = clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1], 200) || u.hostname;
-  const text = clean(html.replace(/<(script|style|nav|footer|svg|head)[\s\S]*?<\/\1>/gi, ' '), 2500);
+  const text = clean(html.replace(/<(script|style|nav|footer|svg|head)[\s\S]*?<\/\1>/gi, ' '), keep);
   return { title, url: u.href, publisher: u.hostname, kind: classifySource(u.href, 'official'), excerpt: text };
 }
 

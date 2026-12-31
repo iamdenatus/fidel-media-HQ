@@ -5,6 +5,8 @@ import { AGENTS, AGENT_IDS, FORMATS, type AgentId, type FormatId } from '../../s
 import { importInvestigation } from '../investigation';
 import type { Investigation } from '../../shared/investigation';
 import { kindLabel } from '../../shared/sources';
+import { LENGTHS, type LengthId } from '../../shared/longform';
+import { writeLong } from '../longform';
 import { AgentTag, Badge, Button, Card, Empty, Field, Page, Problem, useAction } from '../ui';
 
 export default function Research() {
@@ -24,6 +26,8 @@ export default function Research() {
         <form className="grid md:grid-cols-[200px_1fr_1fr_auto] gap-3 items-end" onSubmit={e => {
           e.preventDefault();
           run('r', async () => {
+            const same = data?.find(x => x.topic.trim().toLowerCase() === topic.trim().toLowerCase());
+            if (same && !confirm(`You researched "${same.topic}" on ${same.created_at.slice(0, 10)}. Research it again for new developments?`)) { setOpen(same.id); return 'Opened the earlier research.'; }
             const r = await api('research', { agent, topic, url: url || undefined });
             setFailures(r.failures); await reload(); setOpen(r.id);
             return `Saved with ${r.sources} sources.`;
@@ -68,6 +72,7 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
   const [format, setFormat] = useState<FormatId>('short');
   const [series, setSeries] = useState(AGENTS[agent].series[0]);
   const [language, setLanguage] = useState('sw');
+  const [length, setLength] = useState<LengthId>('standard');
   const [stage, setStage] = useState('Writing…');
   const { busy, run, feedback } = useAction();
   const { data: sources } = useLoad(() => q<any[]>(supabase.from('sources').select('*').eq('research_id', record.id).order('accessed_at')), [record.id]);
@@ -89,9 +94,15 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
         <div className="grid sm:grid-cols-4 gap-3 items-end">
           <Field label="Format"><select value={format} onChange={e => setFormat(e.target.value as FormatId)}>{Object.entries(FORMATS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</select></Field>
           <Field label="Series"><select value={series} onChange={e => setSeries(e.target.value)}>{AGENTS[agent].series.map(s => <option key={s}>{s}</option>)}</select></Field>
+          {format === 'youtube' && <Field label="Length"><select value={length} onChange={e => setLength(e.target.value as LengthId)}>{Object.entries(LENGTHS).map(([k, l]) => <option key={k} value={k}>{l.label}</option>)}</select></Field>}
           <Field label="Language"><select value={language} onChange={e => setLanguage(e.target.value)}><option value="sw">Kiswahili</option><option value="en">English</option></select></Field>
           <Button disabled={!!busy} onClick={() => run('g', async () => {
             setStage('Writing…');
+            if (format === 'youtube' && record.ai_provider) {
+              const id = await writeLong({ agent, research_id: record.id, series, language, length }, setStage);
+              nav(`/studio/${id}`);
+              return;
+            }
             const r = await api('generate', { agent, research_id: record.id, format, series, language });
             // Check the draft against its evidence, and rewrite once if it fails. A failure here leaves a draft that stays blocked.
             if (r.provider) try {
@@ -114,6 +125,7 @@ function Record({ record, onDeleted }: { record: any; onDeleted: () => void }) {
           })}>Add to knowledge base</Button>
           <Button variant="danger" disabled={!!busy} onClick={() => { if (confirm('Delete this research and its sources?')) run('x', async () => { await q(supabase.from('research').delete().eq('id', record.id)); onDeleted(); }); }}>Delete</Button>
         </div>
+        {format === 'youtube' && <p className="text-xs text-muted mt-2">A YouTube video is researched further, planned, written section by section and reviewed. It takes several minutes; keep this tab open. If it stops, the draft keeps what was written and the editor can finish it.</p>}
         {feedback}
       </Card>
       <Card title={`Sources (${sorted.length})`}>

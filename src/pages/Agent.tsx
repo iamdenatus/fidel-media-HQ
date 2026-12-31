@@ -19,6 +19,7 @@ function Workspace({ id }: { id: AgentId }) {
     ideas: await q<any[]>(supabase.from('ideas').select('*').eq('agent', id).order('created_at', { ascending: false }).limit(20)),
     content: await q<any[]>(supabase.from('content').select('id,title,status,format').eq('agent', id).order('updated_at', { ascending: false })),
     slots: await q<any[]>(supabase.from('slots').select('*').eq('agent', id).eq('active', true).order('weekday')),
+    known: await q<{ url: string; accessed_at: string }[]>(supabase.from('sources').select('url,accessed_at').eq('agent', id).order('accessed_at', { ascending: false }).limit(500)),
     metrics: await q<any[]>(supabase.from('publications').select('id,metrics(views,recorded_on)').eq('agent', id).eq('status', 'published')),
   }), [id]);
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -39,7 +40,7 @@ function Workspace({ id }: { id: AgentId }) {
             {trends.failures.length > 0 && <Problem error={'Some sources failed: ' + trends.failures.join(' | ')} />}
             <ul className="divide-y divide-line mt-3 max-h-80 overflow-auto">{trends.items.map(t => (
               <li key={t.url} className="py-2 text-sm flex gap-2 justify-between">
-                <span className="min-w-0"><a className="underline break-words" href={t.url} target="_blank" rel="noreferrer">{t.title}</a><span className="block text-xs text-muted">{t.publisher}. {t.excerpt}</span></span>
+                <span className="min-w-0"><a className="underline break-words" href={t.url} target="_blank" rel="noreferrer">{t.title}</a><span className="block text-xs text-muted">{t.publisher}. {t.excerpt}</span>{(k => k && <span className="block text-xs text-amber-800">Already in your research since {k.accessed_at.slice(0, 10)}: look only for what is new.</span>)(data?.known.find(k => k.url === t.url))}</span>
                 <Button variant="quiet" onClick={() => run('i', async () => { await q(supabase.from('ideas').insert({ agent: id, title: t.title.slice(0, 250), angle: t.url })); await reload(); return 'Saved as an idea'; })}>Save</Button>
               </li>))}</ul>
           </>}

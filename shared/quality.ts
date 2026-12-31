@@ -3,6 +3,7 @@ import type { Claim, ContentData, Source } from './types';
 import { domainOf, numbersIn } from './evidence';
 import { checkGrounding, evidenceItems, openIssues } from './grounding';
 import type { Investigation } from './investigation';
+import { editorialIssues, scriptWords, unwritten, weakEnds } from './longform';
 
 /** [Eleza kwa...] is unfinished text; [[Note name]] is Obsidian's link syntax and is not. */
 export const hasPlaceholder = (t: string) => /\[[^\[\]]{3,}\]/.test(t.replace(/\[\[[^\[\]]*\]\]/g, ' ')) || /\b(TODO|TBD|FIXME)\b|\bXXX+\b|lorem ipsum/i.test(t);
@@ -97,8 +98,10 @@ export function checkQuality(input: {
   if (avg > 22) { c -= (avg - 22) * 4; clar.push(`Sentences average ${Math.round(avg)} words; shorten them.`); }
   const w = words(spoken);
   if (language === 'sw' && w.length > 20 && w.filter(x => SW.has(x)).length / w.length < 0.08) { c -= 40; clar.push('This does not read as Kiswahili.'); }
-  const target = FORMATS[format].words;
+  const target = data.plan?.targetWords ?? FORMATS[format].words;
   if (w.length > target * 1.5) { c -= 20; clar.push(`${w.length} words is long for ${FORMATS[format].label} (aim near ${target}).`); }
+  // Depth decides length, so a short script is pointed out, never padded to pass.
+  if (data.plan && w.length < target * 0.75) { c -= 20; clar.push(`${w.length} words against about ${target} planned: the video will be shorter than requested.`); }
   add('Clarity', c, clar);
 
   const domains = new Set(sources.map(s => domainOf(s.url))).size;
@@ -106,10 +109,20 @@ export function checkQuality(input: {
 
   const val: string[] = [];
   let v = 40;
-  if (/\?/.test(spoken.slice(0, 250))) v += 15; else val.push('Open with a question or clear hook.');
+  if (data.plan || /\?/.test(spoken.slice(0, 250))) v += 15; else val.push('Open with a question or clear hook.');
   if (/(mapungufu|changamoto|tahadhari|hata hivyo|lakini|limitation|however)/i.test(spoken)) v += 25; else val.push('Say what the limitations are.');
   if (/(unaweza|jaribu|fuatilia|tumia|kumbuka|you can|try)/i.test(spoken)) v += 20; else val.push('Give the audience something to do or remember.');
   add('Audience value', v, val);
+
+  if (data.plan) {
+    const missing = unwritten(data);
+    if (missing.length) blockers.push(`${missing.length} planned section(s) are not written yet: ${missing.map(i => data.plan!.sections[i].title).join(', ')}.`);
+    editorialIssues(data).forEach(x => blockers.push(`Editorial check: ${x}`));
+    if (!data.review) blockers.push('The editorial review has not run.');
+    weakEnds(data).forEach(x => blockers.push(`Editorial check: ${x}`));
+    const told = (['introduction', 'narrative', 'naturalness', 'conclusion'] as const).filter(k => data.review?.scores?.[k] !== undefined);
+    if (told.length) add('Storytelling', told.reduce((n, k) => n + data.review!.scores![k]!, 0) / told.length, told.filter(k => data.review!.scores![k]! < 60).map(k => `The reviewer found the ${k} weak.`));
+  }
 
   return { overall: clamp(out.reduce((s, x) => s + x.score, 0) / out.length), scores: out, blockers };
 }
