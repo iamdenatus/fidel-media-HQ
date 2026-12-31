@@ -4,10 +4,12 @@ import { api, q, supabase, useLoad } from '../lib';
 import { STATUS_LABEL, evidenceItems, openIssues } from '../../shared/grounding';
 import { kindLabel } from '../../shared/sources';
 import { FORMATS, type FormatId } from '../../shared/agents';
-import { normalizeData, type ContentData, type Scene } from '../../shared/types';
+import { normalizeData, VISUAL_TYPES, type ContentData, type Scene } from '../../shared/types';
 import { checkQuality, spokenText, type Quality } from '../../shared/quality';
 import { auditClaims } from '../../shared/evidence';
 import { testedMedia } from '../../shared/investigation';
+import { scriptWords, unwritten, WPM } from '../../shared/longform';
+import { reviewAndRepair, writeSections } from '../longform';
 import { AgentTag, Badge, Button, Card, Field, Loading, Page, Problem, useAction } from '../ui';
 
 export async function loadContent(id: string) {
@@ -45,6 +47,14 @@ function Form({ content, research, sources, corrections, others, reload }: Await
   const slide = (i: number, patch: Partial<{ title: string; body: string }>) => set({ carousel: d.carousel.map((s, k) => (k === i ? { ...s, ...patch } : s)) });
   const update = (patch: object) => q(supabase.from('content').update(patch).eq('id', content.id));
   const save = () => update({ title, format, platform: FORMATS[format].platform, data: d, quality });
+  const [stage, setStage] = useState(() => { const e = sessionStorage.getItem('fmhq-long-error'); sessionStorage.removeItem('fmhq-long-error'); return e ? `Writing stopped: ${e}` : ''; });
+  const missing = unwritten(d);
+  // Steps are saved one by one, so the form must reload even after a failure or Save would undo them.
+  const thenReload = async (fn: () => Promise<unknown>) => {
+    try { await fn(); }
+    catch (e: any) { sessionStorage.setItem('fmhq-long-error', e.message); throw e; }
+    finally { setStage(''); await reload(); }
+  };
   const items = evidenceItems(research ? auditClaims(research.claims, sources) : [], research?.investigation);
   const issues = openIssues(d);
   const checkable = !!research && ['draft', 'pending'].includes(content.status);
@@ -74,6 +84,15 @@ function Form({ content, research, sources, corrections, others, reload }: Await
           <Card title="Why this is worth making">
             <Field label="What the audience will learn or solve"><input value={d.value ?? ''} onChange={e => set({ value: e.target.value })} /></Field>
           </Card>
+          {d.plan && <Card title="Story plan">
+            <p className="text-sm mb-1"><strong>Question:</strong> {d.plan.question}</p>
+            <p className="text-sm text-muted mb-2">{d.plan.structure}</p>
+            <ol className="list-decimal pl-5 text-sm">{d.plan.sections.map((s, i) => <li key={i}>{s.title}{missing.includes(i) ? ' (not written yet)' : ''}</li>)}</ol>
+            {d.plan.unknowns.length > 0 && <p className="text-xs text-muted mt-2">Not settled by the evidence: {d.plan.unknowns.join('; ')}</p>}
+            <p className="text-sm mt-2">{scriptWords(d)} of about {d.plan.targetWords} words, roughly {(scriptWords(d) / WPM).toFixed(1)} minutes until the voice is measured.</p>
+            {missing.length > 0 && checkable && <Button variant="quiet" className="mt-2" disabled={dirty || !!busy} onClick={() => run('ws', () => thenReload(async () => { await writeSections(content.id, setStage); await reviewAndRepair(content.id, setStage, 0); }))}>Write the missing sections</Button>}
+            {stage && <p role="status" className="text-sm mt-2">{stage}</p>}
+          </Card>}
           <Card title="Script and scene plan">
             {d.scenes.map((s, i) => (
               <div key={i} className="border-b border-line pb-3 mb-3 grid gap-2">
@@ -84,6 +103,10 @@ function Form({ content, research, sources, corrections, others, reload }: Await
                   <input aria-label={`Scene ${i + 1} evidence`} key={(s.refs ?? []).join(' ')} defaultValue={(s.refs ?? []).join(' ')} onBlur={e => { const refs = e.target.value.toUpperCase().split(/[\s,]+/).filter(Boolean); if (refs.join(' ') !== (s.refs ?? []).join(' ')) scene(i, { refs, badRefs: undefined }); }} placeholder={`Evidence ids, e.g. ${items[0].id}`} />
                   {(s.refs ?? []).map(id => { const x = items.find(y => y.id === id); return <p key={id} className="text-muted mt-0.5">{id}: {x ? `${STATUS_LABEL[x.status]}. ${x.text.slice(0, 160)}` : 'no such evidence'}</p>; })}
                 </div>}
+                <div className="flex gap-2">
+                  <select aria-label={`Scene ${i + 1} visual type`} value={s.visualType ?? ''} onChange={e => scene(i, { visualType: (e.target.value || undefined) as Scene['visualType'] })}><option value="">Picture</option>{VISUAL_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select>
+                  {(s.visualType === 'diagram' || s.visualType === 'list') && <input aria-label={`Scene ${i + 1} on-screen points`} key={(s.points ?? []).join('|')} defaultValue={(s.points ?? []).join(' | ')} onBlur={e => { const points = e.target.value.split('|').map(x => x.trim()).filter(Boolean); if (points.join('|') !== (s.points ?? []).join('|')) scene(i, { points: points.length ? points : undefined }); }} placeholder="On-screen points, separated by |" />}
+                </div>
                 <input aria-label={`Scene ${i + 1} chart`} value={s.chart ?? ''} onChange={e => scene(i, { chart: e.target.value || undefined })} placeholder="Optional chart data, e.g. 2020: 12, 2024: 30" />
               </div>
             ))}
@@ -126,7 +149,7 @@ function Form({ content, research, sources, corrections, others, reload }: Await
               : <ul className="text-sm space-y-2 mb-2">{issues.map(x => <li key={x.quote + x.problem}>{x.problem} <span className="text-muted">"{x.quote}"</span>
                 <Button variant="quiet" onClick={() => set({ review: { ...d.review!, issues: d.review!.issues.filter(y => y !== x) } })}>I checked: it is correct</Button></li>)}</ul>}
             <Button variant="quiet" disabled={dirty || !!busy} onClick={() => act('f', () => api('review', { content_id: content.id }))}>{busy === 'f' ? 'Checking…' : 'Check facts'}</Button>
-            {d.grounded && quality.blockers.length > 0 && <Button variant="quiet" className="ml-2" disabled={dirty || !!busy} onClick={() => confirm('Rewrite the whole script? Your edits, chosen pictures, charts and silent scenes on this draft are replaced.') && act('rw', async () => { await api('revise', { content_id: content.id }); await api('review', { content_id: content.id }); })}>{busy === 'rw' ? 'Rewriting…' : 'Rewrite to fix'}</Button>}
+            {d.grounded && quality.blockers.length > 0 && <Button variant="quiet" className="ml-2" disabled={dirty || !!busy} onClick={() => confirm(d.plan ? 'Rewrite the sections that have problems? Your edits and pictures in those sections are replaced.' : 'Rewrite the whole script? Your edits, chosen pictures, charts and silent scenes on this draft are replaced.') && run('rw', () => thenReload(async () => { if (d.plan) await reviewAndRepair(content.id, setStage); else { await api('revise', { content_id: content.id }); await api('review', { content_id: content.id }); } }))}>{busy === 'rw' ? 'Rewriting…' : 'Rewrite to fix'}</Button>}
           </Card>}
           <Card title="Sources">
             {sources.length ? <ul className="text-sm space-y-1 max-h-72 overflow-auto">{sources.map((s: any) => <li key={s.id}>{s.ref} <Badge>{kindLabel(s.kind)}</Badge> <a className="underline break-words" href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}</ul> : <p className="text-sm text-muted">No research attached.</p>}

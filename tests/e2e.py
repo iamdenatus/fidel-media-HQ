@@ -1,5 +1,5 @@
 """Browser test of the real UI + real database rules. Run tests/stack/start.sh first."""
-import json, math, struct, subprocess, sys, wave, zipfile
+import datetime, json, math, struct, subprocess, sys, wave, zipfile
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:8788"
@@ -116,11 +116,13 @@ with sync_playwright() as p:
 
     nav("Publishing Centre")
     page.get_by_role("tab", name="Approved (1)").click()
-    page.get_by_label("Planned time (EAT)").fill("2026-12-28T18:00")
+    # A time already past today (EAT), so the calendar shows it in this month as missed.
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).strftime("%Y-%m-%d")
+    page.get_by_label("Planned time (EAT)").fill(today + "T00:00")
     page.get_by_role("button", name="Schedule", exact=True).click()
     page.get_by_role("tab", name="Scheduled (1)").click(); ok("scheduling")
     nav("Content Calendar")
-    expect(page.get_by_role("link", name="18:00 youtube: QGIS kwa Kiswahili (missed)")).to_be_visible()
+    expect(page.get_by_role("link", name="00:00 youtube: QGIS kwa Kiswahili (missed)")).to_be_visible()
     page.get_by_label("Label").first.fill("Muhtasari wa Wiki")
     page.get_by_role("button", name="Save", exact=True).first.click()
     expect(page.get_by_role("status")).to_contain_text("Saved"); ok("calendar shows booking and schedule is editable"); page.reload()

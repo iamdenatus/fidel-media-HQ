@@ -3,8 +3,10 @@ import type { Source } from '../shared/types';
 import { auditClaims } from '../shared/evidence';
 import { Env, HttpError, fetchJson } from './env';
 import { analyse, complete, geminiModel, problemsOf, reviewContent, workersModel, writeContent } from './ai';
+import { covered, deepen, planVideo, problemSections, writePackage, writeSection, type Job } from './longform';
+import { LENGTHS, editorialIssues, placeSection, weakEnds, type LengthId } from '../shared/longform';
 import { normalizeData } from '../shared/types';
-import { evidenceItems } from '../shared/grounding';
+import { openIssues, evidenceItems } from '../shared/grounding';
 import { gather, trends, inspectPage } from './research';
 import { speak } from './voice';
 import { findVisual } from './visuals';
@@ -173,6 +175,23 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       throw new HttpError(400, 'Invalid request body');
     });
 
+    // A draft, its research, and a save that refuses to overwrite anything changed or approved meanwhile.
+    const draftJob = async (id: unknown) => {
+      const [c] = await d.get(`content?id=eq.${uuid(id)}`);
+      if (!c) throw new HttpError(404, 'Content not found');
+      if (!['draft', 'pending'].includes(c.status)) throw new HttpError(409, 'Only a draft can be checked or rewritten, so approved work stays as it is');
+      const [research] = c.research_id ? await d.get(`research?id=eq.${c.research_id}`) : [];
+      if (!research) throw new HttpError(409, 'This content has no research to check against');
+      const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
+      const claims = auditClaims(research.claims, sources);
+      const save = async (patch: object) => {
+        const rows = await d.patch(`content?id=eq.${c.id}&status=in.(draft,pending)&updated_at=eq.${encodeURIComponent(c.updated_at)}`, patch);
+        if (!rows.length) throw new HttpError(409, 'This item changed while it was being worked on, so nothing was overwritten. Try again.');
+      };
+      const job: Job = { agent: c.agent, language: c.language, series: c.series, topic: research.topic, summary: research.summary, claims, sources, investigation: research.investigation };
+      return { c, research, claims, job, data: normalizeData(c.data), save };
+    };
+
     switch (path) {
       case 'test': {
         const id = str(body.id, 'id', 30);
@@ -302,33 +321,84 @@ export async function handle(req: Request, env: Env): Promise<Response> {
         });
         return json({ id: row.id, provider: out.provider });
       }
+      // Long-form: read the sources in full, plan, then write one section per request so nothing is cut short.
+      case 'deepen':
+      case 'plan': {
+        const agent = agentOf(body.agent);
+        const [research] = await d.get(`research?id=eq.${uuid(body.research_id)}&agent=eq.${agent}`);
+        if (!research) throw new HttpError(404, 'Research not found for this agent');
+        const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
+        const claims = auditClaims(research.claims, sources);
+        if (path === 'deepen') {
+          const more = await deepen(env, agent, research.topic, sources, claims);
+          for (const x of more.sources) await d.patch(`sources?research_id=eq.${research.id}&ref=eq.${encodeURIComponent(x.ref)}`, { excerpt: x.excerpt });
+          if (more.claims.length) await d.patch(`research?id=eq.${research.id}`, { claims: [...research.claims, ...more.claims] });
+          return json({ pages: more.sources.length, claims: more.claims.length });
+        }
+        const length: LengthId = Object.hasOwn(LENGTHS, body.length) ? body.length : 'standard';
+        const series = AGENTS[agent].series.includes(body.series) ? body.series : AGENTS[agent].series[0];
+        const language = body.language === 'en' ? 'en' : 'sw';
+        const earlier: any[] = await d.get(`content?agent=eq.${agent}&status=in.(approved,scheduled,published)&research.topic=ilike.${encodeURIComponent(research.topic.replace(/[*%]/g, ' '))}&select=title,data,research!inner(topic)&order=created_at.desc&limit=8`);
+        const out = await planVideo(env, { agent, language, series, topic: research.topic, summary: research.summary, claims, sources, investigation: research.investigation, covered: covered(earlier) }, length);
+        if (out.skipped) await note(d, 'plan', `Preferred model skipped: ${out.skipped}`);
+        const [row] = await d.insert('content', {
+          agent, research_id: research.id, series, format: 'youtube', language, platform: 'youtube',
+          title: (out.data.titles[0] || research.topic).slice(0, 300), data: out.data, ai_provider: out.provider,
+        });
+        return json({ id: row.id, sections: out.data.plan!.sections.length, targetWords: out.data.plan!.targetWords, covered: earlier.length });
+      }
+      case 'section': {
+        const { c, job, data, save } = await draftJob(body.content_id);
+        const plan = data.plan;
+        const index = Number(body.index);
+        if (!plan || !Number.isInteger(index) || !plan.sections[index]) throw new HttpError(400, 'There is no such planned section');
+        const out = await writeSection(env, job, plan, index, data.scenes);
+        if (out.skipped) await note(d, 'section', `Preferred model skipped: ${out.skipped}`);
+        const next = { ...data, scenes: placeSection(data.scenes, index, out.scenes) };
+        delete next.review;
+        await save({ data: next, ai_provider: out.provider });
+        return json({ id: c.id, scenes: out.scenes.length });
+      }
       // One model call per request: check, then rewrite if needed, then check again.
       case 'review':
       case 'revise': {
-        const [c] = await d.get(`content?id=eq.${uuid(body.content_id)}`);
-        if (!c) throw new HttpError(404, 'Content not found');
-        if (!['draft', 'pending'].includes(c.status)) throw new HttpError(409, 'Only a draft can be checked or rewritten, so approved work stays as it is');
-        const [research] = c.research_id ? await d.get(`research?id=eq.${c.research_id}`) : [];
-        if (!research) throw new HttpError(409, 'This content has no research to check against');
-        const sources: Source[] = await d.get(`sources?research_id=eq.${research.id}&order=ref`);
-        const claims = auditClaims(research.claims, sources);
-        const data = normalizeData(c.data);
-        // The model takes a while. Write only if nobody saved or approved the item meanwhile.
-        const save = async (patch: object) => {
-          const rows = await d.patch(`content?id=eq.${c.id}&status=in.(draft,pending)&updated_at=eq.${encodeURIComponent(c.updated_at)}`, patch);
-          if (!rows.length) throw new HttpError(409, 'This item changed while it was being checked, so nothing was overwritten. Try again.');
-        };
+        const { c, job, data, save, research, claims } = await draftJob(body.content_id);
+        const items = evidenceItems(claims, research.investigation), product = research.investigation?.product ?? '';
+        const all = (x: typeof data) => [...problemsOf(x, items, product), ...(x.plan ? [...editorialIssues(x), ...weakEnds(x)] : [])];
         if (path === 'review') {
           const review = await reviewContent(env, { data, claims, investigation: research.investigation, language: c.language });
           await save({ data: { ...data, grounded: true, review } });
-          const problems = problemsOf({ ...data, review }, evidenceItems(claims, research.investigation), research.investigation?.product ?? '');
-          return json({ problems });
+          return json({ problems: all({ ...data, review }) });
         }
-        const problems = problemsOf(data, evidenceItems(claims, research.investigation), research.investigation?.product ?? '');
+        const problems = all(data);
         if (!problems.length) return json({ changed: false });
+        if (data.plan) {
+          // A long script is repaired section by section: rewriting it whole would shorten it.
+          const { bySection, rest } = problemSections(problems, data.scenes);
+          const [first] = [...bySection.keys()].sort((a, b) => a - b);
+          if (first === undefined && !rest.length) return json({ changed: false });
+          const next = { ...data };
+          if (first !== undefined) {
+            const out = await writeSection(env, job, data.plan, first, data.scenes, bySection.get(first));
+            next.scenes = placeSection(data.scenes, first, out.scenes);
+            // A score of text that no longer exists must not keep steering the repairs here.
+            if (next.review?.scores) {
+              const scores = { ...next.review.scores };
+              if (first === 0) delete scores.introduction;
+              if (first === data.plan.sections.length - 1) delete scores.conclusion;
+              next.review = { ...next.review, scores };
+            }
+          } else Object.assign(next, await writePackage(env, job, data, rest));
+          // What was fixed no longer applies; what is left waits for its own request.
+          const left = [...bySection.keys()].filter(k => k !== first).length + (first !== undefined && rest.length ? 1 : 0);
+          if (next.review) next.review = { ...next.review, issues: openIssues(next) };
+          // Keep a title the editor chose; follow the rewrite only if it was still the first suggestion.
+          await save({ title: c.title === data.titles[0]?.slice(0, 300) ? (next.titles[0] || c.title).slice(0, 300) : c.title, data: next });
+          return json({ changed: true, more: left > 0 });
+        }
         const out = await writeContent(env, {
           agent: c.agent, format: c.format, language: c.language, series: c.series, topic: research.topic,
-          summary: research.summary, claims, sources, investigation: research.investigation, fix: { previous: data, problems },
+          summary: research.summary, claims, sources: job.sources, investigation: research.investigation, fix: { previous: data, problems },
         });
         if (!out.provider) throw new HttpError(409, 'No AI provider is configured for a rewrite');
         await save({ title: (out.data.titles[0] || c.title).slice(0, 300), data: out.data, ai_provider: out.provider });

@@ -46,6 +46,10 @@ const fakeAI = {
     if (model.includes('flux')) return { image: picture().toString('base64') };
     const system = input.messages[0].content as string, note = input.messages[1].content as string;
     if (system.includes('strict fact checker')) return { response: { issues: note.includes('ni bure kabisa') ? [{ quote: 'ni bure kabisa', problem: 'No evidence says it is free.' }] : [], scores: { explanation: 80, engagement: 75, originality: 70 } } };
+    if (system.includes('then plan the video')) return { response: longPlan };
+    if (system.includes('writing ONE section') || system.includes('You are writing ONE')) return { response: longSection(note) };
+    if (system.includes('reading source pages closely')) return { response: { claims: [] } };
+    if (system.includes("Rewrite the video's titles")) return { response: {} };
     if (system.includes('You write for FIDEL MEDIA HQ')) return { response: draft(note) };
     return { response: { query: /Obsidian/.test(note) && /Graph/.test(note) ? 'Obsidian graph' : '', prompt: 'fixture' } };
   },
@@ -61,6 +65,17 @@ const draft = (note: string) => ({
     { refs: ['F2, F4'], recording: 'F2, F4', heading: 'Template', narration: note.includes('This is a second draft') ? 'Fungua Settings, kisha Files and links, uchague template. Jaribu leo.' : 'Fungua Settings, kisha Files and links, uchague template. Programu hii ni bure kabisa.', visual: 'Settings' },
   ],
 });
+// Long-form stand-in: LONG_FIXTURE=file.json ({plan, sections}) replays a script captured elsewhere.
+const long = process.env.LONG_FIXTURE ? JSON.parse(readFileSync(process.env.LONG_FIXTURE, 'utf8')) : null;
+const longPlan = long?.plan ?? { question: 'Obsidian inasaidiaje kuunganisha notes?', structure: 'explainer', unknowns: [], value: 'Jinsi ya kuunganisha notes zako kwa link', titles: ['Unganisha mawazo yako'], caption: 'Unganisha mawazo yako kwa link.', hashtags: ['#Obsidian'], linkedin: 'Njia ya kuunganisha notes.', thumbnail: { headline: 'Unganisha notes', concept: 'c' }, sections: ['Mwanzo', 'Jinsi inavyofanya kazi', 'Hitimisho'].map(title => ({ title, goal: title, points: [title], refs: [] })) };
+const longSection = (note: string) => {
+  const n = Number(note.match(/(\d+)\. [^\n]*<-- write this one/)?.[1] ?? 0) || Number((note.match(/This section's points:\n- (.*)/)?.[1] ?? '').length && 1);
+  const title = note.match(/This section's points:\n- (.*)/)?.[1] ?? '';
+  const i = longPlan.sections.findIndex((s: any) => (s.points?.[0] ?? '') === title);
+  if (long) return { scenes: long.sections[i < 0 ? n - 1 : i] };
+  const say = [['Mwanafunzi ana notes mia moja na hawezi kupata wazo alilohitaji jana usiku.', 'Hapo ndipo link zinapoanza kuwa na maana.'], ['Unaandika jina la note ndani ya mabano mawili, na Obsidian inaunda njia ya kwenda huko.', 'Note mbili sasa zinajuana.'], ['Jibu la swali letu ni rahisi: link zinageuza mafaili kuwa mtandao wa mawazo.', 'Anza na note mbili leo, na uziunganishe kwa mkono wako.']][Math.max(0, i)];
+  return { scenes: say.map((narration, k) => ({ refs: [], recording: '', heading: longPlan.sections[Math.max(0, i)].title, narration: `${narration} ${'Mfano huu unaeleza hatua moja kwa utulivu na kwa lugha ya kawaida. '.slice(0, k ? 0 : 200)}`.trim(), visual: 'Card', visualType: k ? 'diagram' : 'image', points: k ? ['Andika note', 'Weka link', 'Fuata njia'] : [] })) };
+};
 const sql = (q: string) => execFileSync('psql', ['-h', '/tmp', '-p', '5439', '-U', 'postgres', '-d', 'fmhq', '-tAc', q]).toString();
 const token = (email: string) => new SignJWT({ role: 'authenticated', email }).setProtectedHeader({ alg: 'HS256' }).setSubject(users[email]).setExpirationTime('2h').sign(SECRET);
 const userOf = async (auth?: string) => {

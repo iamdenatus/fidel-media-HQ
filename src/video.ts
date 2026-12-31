@@ -1,5 +1,5 @@
 // Faceless video renderer: canvas frames plus the voiceover, recorded in the browser. No server cost.
-import type { Scene } from '../shared/types';
+import { drawn, type Scene } from '../shared/types';
 import type { Cue } from '../shared/subtitles';
 import { rms, SILENCE } from '../shared/speech';
 
@@ -23,7 +23,28 @@ const size = (el: any): [number, number] => [el.videoWidth || el.naturalWidth ||
 /** "Label: 12, Other: 30" becomes a bar chart. */
 export const parseChart = (s = '') => s.split(/[,\n;]+/).map(p => { const m = p.match(/^\s*(.+?)\s*[:=]\s*(-?\d+(\.\d+)?)/); return m ? { label: m[1], value: Number(m[2]) } : null; }).filter(Boolean) as { label: string; value: number }[];
 
-export function drawFrame(ctx: CanvasRenderingContext2D, W: number, H: number, scene: Scene, visual: Visual, look: Look, subtitle: string, progress: number) {
+/** A process as numbered boxes joined by arrows, or key phrases as a list. Items appear as the scene plays. */
+function drawPoints(ctx: CanvasRenderingContext2D, box: { x: number; y: number; w: number; h: number }, u: number, scene: Scene, look: Look, reveal: number) {
+  const points = scene.points!, diagram = scene.visualType === 'diagram';
+  const gap = (diagram ? 46 : 22) * u, h = Math.min(150 * u, (box.h - gap * (points.length - 1)) / points.length);
+  let y = box.y + (box.h - h * points.length - gap * (points.length - 1)) / 2;
+  const shown = Math.min(points.length, 1 + Math.floor(reveal * points.length * 1.25));
+  points.slice(0, shown).forEach((p, i) => {
+    ctx.fillStyle = '#fff'; ctx.fillRect(box.x, y, box.w, h);
+    ctx.fillStyle = look.accent; ctx.fillRect(box.x, y, 12 * u, h);
+    ctx.font = `700 ${Math.min(46 * u, h * 0.4)}px system-ui, sans-serif`; ctx.fillStyle = look.accent; ctx.fillText(diagram ? String(i + 1) : '•', box.x + 40 * u, y + h * 0.64);
+    ctx.fillStyle = INK; ctx.fillText(p, box.x + 110 * u, y + h * 0.64, box.w - 140 * u);
+    if (diagram && i < shown - 1) {
+      const cx = box.x + 60 * u;
+      ctx.strokeStyle = look.accent; ctx.lineWidth = 6 * u; ctx.beginPath();
+      ctx.moveTo(cx, y + h + 4 * u); ctx.lineTo(cx, y + h + gap - 4 * u); ctx.moveTo(cx - 12 * u, y + h + gap - 18 * u); ctx.lineTo(cx, y + h + gap - 4 * u); ctx.lineTo(cx + 12 * u, y + h + gap - 18 * u); ctx.stroke();
+    }
+    y += h + gap;
+  });
+}
+
+/** `reveal` is how far through this scene we are: it drives the fade-in and the order items appear. */
+export function drawFrame(ctx: CanvasRenderingContext2D, W: number, H: number, scene: Scene, visual: Visual, look: Look, subtitle: string, progress: number, reveal = 1) {
   const u = Math.min(W, H) / 1080, pad = 72 * u;
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
   ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
@@ -56,6 +77,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, W: number, H: number, s
       ctx.fillStyle = INK; ctx.font = `${row * 0.28}px system-ui, sans-serif`; ctx.fillText(`${c.label}  ${c.value}`, box.x, top + row * 0.35, box.w);
       ctx.fillStyle = look.accent; ctx.fillRect(box.x, top + row * 0.48, box.w * (Math.abs(c.value) / max) * Math.min(1, progress * 2), row * 0.28);
     });
+  } else if (drawn(scene)) {
+    drawPoints(ctx, box, u, scene, look, reveal);
   } else {
     // typographic card: faint grid, like a map sheet
     ctx.strokeStyle = '#dcd8ce'; ctx.lineWidth = 2 * u;
@@ -73,6 +96,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, W: number, H: number, s
   }
   ctx.fillStyle = look.accent; ctx.fillRect(0, H - 8 * u, W * progress, 8 * u);
 }
+
+/** Lower for long videos so the file fits in browser memory and can be uploaded. */
+export const bitrate = (seconds: number) => (seconds > 600 ? 2_000_000 : seconds > 240 ? 3_000_000 : 6_000_000);
 
 /** Editorial still used for thumbnails and carousel slides. */
 export function drawCard(canvas: HTMLCanvasElement, W: number, H: number, c: { kicker: string; title: string; body?: string; page?: string }, look: Look, image?: CanvasImageSource) {
@@ -124,7 +150,7 @@ export async function renderVideo(r: RenderInput): Promise<{ blob: Blob; ext: st
   // A constant silent source keeps the audio track running from the first frame, so sound and picture stay aligned.
   const bed = r.context.createConstantSource(); bed.offset.value = 0; bed.connect(dest); bed.start();
   const stream = new MediaStream([...r.canvas.captureStream(30).getVideoTracks(), ...tracks]);
-  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate(total) });
   const chunks: Blob[] = [];
   recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = new Promise<void>(res => (recorder.onstop = () => res()));
@@ -140,7 +166,10 @@ export async function renderVideo(r: RenderInput): Promise<{ blob: Blob; ext: st
     const v = r.visuals[i]?.video;
     if (v?.paused) void v.play().catch(() => {});
     r.visuals.forEach((other, k) => { if (k !== i) other?.video?.pause(); });
-    drawFrame(ctx, r.canvas.width, r.canvas.height, r.scenes[i], r.visuals[i] ?? {}, r.look, r.cues.find(c => t >= c.start && t < c.end)?.text ?? '', Math.min(1, t / total));
+    drawFrame(ctx, r.canvas.width, r.canvas.height, r.scenes[i], r.visuals[i] ?? {}, r.look, r.cues.find(c => t >= c.start && t < c.end)?.text ?? '', Math.min(1, t / total), Math.min(1, (t - starts[i]) / r.durations[i]));
+    // A short fade from the page colour marks each change of scene.
+    const age = t - starts[i];
+    if (i > 0 && age < 0.3) { ctx.globalAlpha = 1 - age / 0.3; ctx.fillStyle = PAPER; ctx.fillRect(0, 0, r.canvas.width, r.canvas.height); ctx.globalAlpha = 1; }
   };
   draw(0);
   let failed = '';
@@ -188,7 +217,7 @@ export async function verifyVideo(blob: Blob, r: Pick<RenderInput, 'scenes' | 'a
     add('Resolution', v.videoWidth === r.w && v.videoHeight === r.h, `${v.videoWidth}×${v.videoHeight}`);
     if (!Number.isFinite(v.duration)) { const s = once('seeked'); v.currentTime = 1e7; await s; }
     const dur = Number.isFinite(v.duration) ? v.duration : v.currentTime;
-    add('Duration', Math.abs(dur - total) < Math.max(1.5, total * 0.05), `${dur.toFixed(1)} s, expected ${total.toFixed(1)} s`);
+    add('Duration', Math.abs(dur - total) < Math.max(1.5, Math.min(3, total * 0.02)), `${dur.toFixed(1)} s, expected ${total.toFixed(1)} s (narration ${r.audio.reduce((n, a) => n + (a?.duration ?? 0), 0).toFixed(1)} s)`);
 
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
     const x = c.getContext('2d', { willReadFrequently: true })!;
